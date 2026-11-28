@@ -1,24 +1,42 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.3.0
+"""Inspectr launcher v1.4.0
 
 Started by Inspectr.exe (pythonw.exe, no console). Runs plottr-inspectr and:
   * shows the Inspectr icon / name in the taskbar (pinning pins Inspectr.exe)
-  * reports startup errors (e.g. a missing package) in a message box
+  * offers to pip-install missing packages (plottr, pyvisa, ...) with one click
   * reports errors while running (e.g. a .db that cannot be opened)
-  * writes everything to %LOCALAPPDATA%\\Inspectr\\inspectr_error.log
+  * checks GitHub for a new release and updates itself (auto / ask / off)
+  * settings window: environment, packages, updates, .db file association
 
+Log: %LOCALAPPDATA%\\Inspectr\\inspectr_error.log
 Unofficial launcher, not affiliated with plottr.
 https://github.com/Yeep112/inspectr-launcher  (MIT License)
 """
+import configparser
 import datetime
+import importlib
+import importlib.util
+import json
 import logging
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
+import time
 import traceback
+import urllib.parse
+import urllib.request
+import zipfile
 
-VERSION = "1.3.0"
-APP_ID = "Yeep.Inspectr"           # same as Inspectr.exe / Start-menu shortcut
+VERSION = "1.4.0"
+REPO = "Yeep112/inspectr-launcher"
+RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+APP_ID = "Yeep.Inspectr"            # same as Inspectr.exe / Start-menu shortcut
+DB_PROGID = "Yeep.Inspectr.db"      # file association
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, "inspectr.ico")
 EXE = os.environ.get("INSPECTR_EXE") or os.path.join(HERE, "Inspectr.exe")
@@ -26,22 +44,27 @@ DEBUG = bool(os.environ.get("INSPECTR_DEBUG"))
 LOG_NAME = "inspectr_error.log"
 MAX_LOG_BYTES = 1_000_000
 MAX_POPUPS = 3                      # runtime error pop-ups per session
+MAX_PIP_ROUNDS = 5                  # automatic install-and-restart rounds
+MAX_DOWNLOAD_BYTES = 50_000_000
 
 # import name -> pip package name, where they differ
 PIP_NAMES = {
     "yaml": "pyyaml", "win32api": "pywin32", "win32com": "pywin32", "PIL": "pillow",
     "sklearn": "scikit-learn", "cv2": "opencv-python", "serial": "pyserial",
 }
+CHECKED_PACKAGES = ["plottr", "qcodes", "pyvisa"]
+UPDATE_MODES = [("auto", "自動下載並安裝（建議）"),
+                ("ask", "有新版時先詢問"),
+                ("off", "不自動檢查")]
 
 _popups_shown = 0
 
 
-# ------------------------------------------------------------------ helpers
-def log_dir():
-    candidates = [os.environ.get("INSPECTR_DATA_DIR"),
-                  os.path.join(os.environ.get("LOCALAPPDATA", ""), "Inspectr"),
-                  HERE, os.environ.get("TEMP")]
-    for path in candidates:
+# ================================================================ basics
+def data_dir():
+    for path in (os.environ.get("INSPECTR_DATA_DIR"),
+                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Inspectr"),
+                 HERE, os.environ.get("TEMP")):
         if not path:
             continue
         try:
@@ -52,7 +75,9 @@ def log_dir():
     return HERE
 
 
-LOG_PATH = os.path.join(log_dir(), LOG_NAME)
+DATA_DIR = data_dir()
+LOG_PATH = os.path.join(DATA_DIR, LOG_NAME)
+SETTINGS_PATH = os.path.join(DATA_DIR, "settings.ini")
 
 
 def console_python():
@@ -65,14 +90,70 @@ def console_python():
     return exe
 
 
-def show_message(text, title="Inspectr"):
+# Windows message boxes (work without Qt; return IDYES=6, IDNO=7, IDCANCEL=2)
+MB_ERROR, MB_QUESTION, MB_INFO = 0x10, 0x20, 0x40
+MB_YESNO, MB_YESNOCANCEL = 0x04, 0x03
+IDYES, IDNO, IDCANCEL = 6, 7, 2
+
+
+def message_box(text, flags):
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10 | 0x10000)  # error, foreground
+        return ctypes.windll.user32.MessageBoxW(None, text, "Inspectr",
+                                                flags | 0x10000 | 0x40000)  # foreground, topmost
     except Exception:
+        return None
+
+
+def show_message(text):
+    message_box(text, MB_ERROR)
+
+
+def show_info(text):
+    message_box(text, MB_INFO)
+
+
+def ask_yes_no(text):
+    return message_box(text, MB_QUESTION | MB_YESNO) == IDYES
+
+
+def ask_yes_no_cancel(text):
+    return message_box(text, MB_QUESTION | MB_YESNOCANCEL)
+
+
+# ================================================================ settings
+# settings.ini is shared with Inspectr.exe (Win32 profile API, UTF-16 LE + BOM)
+def _read_config():
+    config = configparser.ConfigParser(interpolation=None)
+    config.optionxform = str
+    for encoding in ("utf-16", "utf-8-sig", "mbcs"):
+        try:
+            with open(SETTINGS_PATH, encoding=encoding) as f:
+                config.read_file(f)
+            break
+        except (OSError, UnicodeError, LookupError, configparser.Error):
+            config = configparser.ConfigParser(interpolation=None)
+            config.optionxform = str
+    if not config.has_section("Inspectr"):
+        config.add_section("Inspectr")
+    return config
+
+
+def read_settings():
+    return dict(_read_config()["Inspectr"])
+
+
+def write_setting(key, value):
+    config = _read_config()
+    config["Inspectr"][key] = str(value)
+    try:
+        with open(SETTINGS_PATH, "w", encoding="utf-16") as f:
+            config.write(f)
+    except OSError:
         pass
 
 
+# ================================================================ logging
 def write_log(text):
     try:
         if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > MAX_LOG_BYTES:
@@ -93,35 +174,95 @@ def versions():
     return ", ".join(parts)
 
 
+def log_text(kind, text):
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return write_log(f"\n===== {stamp}  {kind} =====\n{versions()}\n"
+                     f"python : {sys.executable}\nargs   : {sys.argv[1:]}\n{text}\n")
+
+
 def log_exception(kind, exc_type, exc, tb):
     text = "".join(traceback.format_exception(exc_type, exc, tb))
-    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    path = write_log(f"\n===== {stamp}  {kind} =====\n{versions()}\n"
-                     f"python : {sys.executable}\nargs   : {sys.argv[1:]}\n{text}")
     if sys.stderr is not None:
         print(text, file=sys.stderr)
-    return path
+    return log_text(kind, text)
 
 
-def missing_package_hint(exc):
-    module = (exc.name or "").split(".")[0]
-    package = PIP_NAMES.get(module, module)
+# ================================================================ packages
+def module_available(name):
+    importlib.invalidate_caches()
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def package_version(name):
+    try:
+        from importlib import metadata
+        return metadata.version(name)
+    except Exception:
+        return None
+
+
+def package_status():
+    return [(name, module_available(name), package_version(name)) for name in CHECKED_PACKAGES]
+
+
+def pip_install(packages):
+    """pip install in a visible console window (progress + errors); waits."""
+    python = console_python()
+    inner = (f'"{python}" -m pip install {" ".join(packages)} || '
+             f'(echo. & echo Install failed - see the messages above. & pause)')
+    try:
+        subprocess.run(f'cmd.exe /c "{inner}"', creationflags=0x10)  # CREATE_NEW_CONSOLE
+    except OSError as exc:
+        log_text("pip install failed to start", repr(exc))
+        return False
+    importlib.invalidate_caches()
+    return True
+
+
+def relaunch():
+    """Start this launcher again with the same arguments (after installing packages)."""
+    args = [sys.executable, os.path.abspath(__file__)] + sys.argv[1:]
+    subprocess.Popen(args, cwd=HERE)
+
+
+def manual_install_hint(module, package):
     python = console_python()
     return (f"這個環境缺少套件：{module}\n\n"
             f"環境：{sys.prefix}\n\n"
-            f"請打開「命令提示字元」或 Anaconda Prompt，輸入：\n"
+            f"可以打開「命令提示字元」，輸入：\n"
             f"    \"{python}\" -m pip install {package}\n\n"
-            f"裝好後再開一次 Inspectr。\n"
-            f"（建議再輸入 \"{python}\" -m pip check 檢查其他缺少的套件）")
+            f"裝好後再開一次 Inspectr。")
 
 
-# ------------------------------------------------------- error reporting
+def handle_missing_module(exc):
+    """Offer a one-click install; returns True if Inspectr was restarted."""
+    module = (exc.name or "").split(".")[0]
+    package = PIP_NAMES.get(module, module)
+    rounds = int(os.environ.get("INSPECTR_PIP_ROUND", "0") or 0)
+    if module and rounds < MAX_PIP_ROUNDS:
+        if ask_yes_no(f"這個環境缺少套件：{module}\n\n環境：{sys.prefix}\n\n"
+                      f"要現在幫你安裝嗎？\n（會開一個視窗顯示安裝進度，需要網路）"):
+            if pip_install([package]) and module_available(module):
+                os.environ["INSPECTR_PIP_ROUND"] = str(rounds + 1)
+                relaunch()
+                return True
+            show_message(f"{package} 沒有安裝成功。\n\n" + manual_install_hint(module, package)
+                         + f"\n\n完整錯誤記錄在：\n{LOG_PATH}")
+            return False
+    show_message(manual_install_hint(module, package) + f"\n\n完整錯誤記錄在：\n{LOG_PATH}")
+    return False
+
+
+# ================================================================ errors
 def report_startup_error(exc):
     path = log_exception("startup error", type(exc), exc, exc.__traceback__)
     if isinstance(exc, ModuleNotFoundError) and exc.name:
-        message = missing_package_hint(exc)
-    else:
-        message = f"Inspectr 啟動失敗：\n\n{type(exc).__name__}: {exc}"
+        handle_missing_module(exc)
+        return
+    message = f"Inspectr 啟動失敗：\n\n{type(exc).__name__}: {exc}"
     if path:
         message += f"\n\n完整錯誤記錄在：\n{path}"
     show_message(message)
@@ -134,7 +275,8 @@ def report_runtime_error(exc_type, exc, tb, where="runtime error"):
         return
     _popups_shown += 1
     if isinstance(exc, ModuleNotFoundError) and exc.name:
-        message = missing_package_hint(exc)
+        module = exc.name.split(".")[0]
+        message = manual_install_hint(module, PIP_NAMES.get(module, module))
     else:
         message = (f"Inspectr 執行時發生錯誤：\n\n{exc_type.__name__}: {exc}\n\n"
                    f"常見原因：\n"
@@ -165,9 +307,7 @@ def install_error_hooks():
     class LogFileHandler(logging.Handler):      # plottr logs load errors instead of raising
         def emit(self, record):
             try:
-                stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                write_log(f"\n===== {stamp}  log {record.levelname} ({record.name}) =====\n"
-                          f"{self.format(record)}\n")
+                log_text(f"log {record.levelname} ({record.name})", self.format(record))
             except Exception:
                 pass
 
@@ -176,7 +316,413 @@ def install_error_hooks():
     logging.getLogger().addHandler(handler)
 
 
-# ------------------------------------------------------ taskbar identity
+# ================================================================ updates
+def parse_version(text):
+    numbers = [int(n) for n in re.findall(r"\d+", text or "")[:3]]
+    return tuple(numbers + [0] * (3 - len(numbers)))
+
+
+def is_trusted_download(url):
+    parts = urllib.parse.urlparse(url or "")
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and (host == "github.com" or host.endswith(".github.com")
+                                        or host.endswith(".githubusercontent.com"))
+
+
+def fetch_latest_release(timeout=8):
+    request = urllib.request.Request(RELEASES_API, headers={
+        "User-Agent": f"Inspectr/{VERSION}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        data = json.load(response)
+    assets = data.get("assets") or []
+    asset = next((a for a in assets if a.get("name") == "Inspectr-windows.zip"), None) or next(
+        (a for a in assets if (a.get("name") or "").lower().endswith(".zip")
+         and "windows" in (a.get("name") or "").lower()), None)
+    tag = data.get("tag_name") or ""
+    return {"tag": tag, "version": parse_version(tag), "notes": (data.get("body") or "").strip(),
+            "url": asset.get("browser_download_url") if asset else None,
+            "page": data.get("html_url") or RELEASES_PAGE}
+
+
+def download(url, destination):
+    if not is_trusted_download(url):
+        raise ValueError(f"不安全的下載網址：{url}")
+    request = urllib.request.Request(url, headers={"User-Agent": f"Inspectr/{VERSION}"})
+    total = 0
+    with urllib.request.urlopen(request, timeout=60) as response, open(destination, "wb") as f:
+        while True:
+            chunk = response.read(1 << 16)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_DOWNLOAD_BYTES:
+                raise ValueError("更新檔太大，已取消")
+            f.write(chunk)
+
+
+def apply_update(zip_path, target_dir=None):
+    """Replace the program files with the ones in the release zip.
+    Running files cannot be overwritten on Windows but can be renamed, so each
+    old file is renamed to *.old (Inspectr.exe deletes those on the next start).
+    Any failure rolls everything back."""
+    target_dir = target_dir or HERE
+    staging = tempfile.mkdtemp(prefix="inspectr_update_")
+    replaced = []
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            names = [n for n in archive.namelist() if not n.endswith("/")]
+            exe_member = next((n for n in names
+                               if n.replace("\\", "/").split("/")[-1].lower() == "inspectr.exe"), None)
+            if not exe_member:
+                raise ValueError("更新檔裡沒有 Inspectr.exe")
+            prefix = exe_member[:len(exe_member) - len("Inspectr.exe")]
+            if prefix + "inspectr_launcher.py" not in names:
+                raise ValueError("更新檔裡沒有 inspectr_launcher.py")
+            for name in names:
+                rest = name[len(prefix):]
+                if not name.startswith(prefix) or not rest or "/" in rest or "\\" in rest \
+                        or rest in (".", ".."):
+                    continue
+                with archive.open(name) as src, open(os.path.join(staging, rest), "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+        stamp = int(time.time())
+        for name in sorted(os.listdir(staging)):
+            target = os.path.join(target_dir, name)
+            backup = None
+            if os.path.exists(target):
+                backup = f"{target}.{stamp}.old"
+                os.replace(target, backup)
+            replaced.append((target, backup))
+            shutil.copy2(os.path.join(staging, name), target)
+    except Exception:
+        for target, backup in reversed(replaced):        # roll back
+            try:
+                if os.path.exists(target):
+                    os.remove(target)
+                if backup:
+                    os.replace(backup, target)
+            except OSError:
+                pass
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return [os.path.basename(t) for t, _ in replaced]
+
+
+def short_notes(notes, limit=600):
+    notes = notes or "（沒有提供更新說明）"
+    return notes if len(notes) <= limit else notes[:limit] + " …"
+
+
+def open_page(url):
+    try:
+        os.startfile(url)
+    except Exception:
+        pass
+
+
+def do_update(info):
+    zip_path = os.path.join(tempfile.gettempdir(), f"Inspectr-{info['tag'] or 'update'}.zip")
+    try:
+        download(info["url"], zip_path)
+        apply_update(zip_path)
+    except Exception as exc:
+        log_exception("update failed", type(exc), exc, exc.__traceback__)
+        if ask_yes_no(f"自動更新失敗：\n{exc}\n\n要打開下載頁面，手動下載 {info['tag']} 嗎？"):
+            open_page(info["page"])
+        return False
+    finally:
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
+    write_setting("InstalledVersion", info["tag"])
+    show_info(f"Inspectr 已更新到 {info['tag']}，下次開啟時生效。\n\n"
+              f"更新內容：\n{short_notes(info['notes'])}")
+    return True
+
+
+def handle_release(info, interactive, mode):
+    """Decide what to do with the latest release info."""
+    if not info or info["version"] <= parse_version(VERSION):
+        if interactive:
+            show_info(f"已經是最新版本（v{VERSION}）。")
+        return "up-to-date"
+    tag = info["tag"]
+    if not interactive and mode == "ask" and read_settings().get("SkipVersion") == tag:
+        return "skipped"
+    if not info["url"] or not is_trusted_download(info["url"]):
+        if interactive or mode == "ask":
+            if ask_yes_no(f"有新版本 Inspectr {tag}（目前 v{VERSION}），\n"
+                          f"但沒有可自動安裝的檔案。\n\n要打開下載頁面嗎？"):
+                open_page(info["page"])
+        return "no-asset"
+    if mode == "auto" and not interactive:
+        return "updated" if do_update(info) else "failed"
+    answer = ask_yes_no_cancel(
+        f"有新版本 Inspectr {tag}（目前 v{VERSION}）\n\n更新內容：\n{short_notes(info['notes'])}\n\n"
+        f"是：立即更新　　否：下次再說　　取消：略過這個版本")
+    if answer == IDYES:
+        return "updated" if do_update(info) else "failed"
+    if answer == IDCANCEL:
+        write_setting("SkipVersion", tag)
+        return "skipped"
+    return "later"
+
+
+def background_update_check(delay=3.0):
+    time.sleep(delay)
+    settings = read_settings()
+    mode = settings.get("UpdateMode", "auto")
+    if mode == "off":
+        return
+    today = datetime.date.today().isoformat()
+    if settings.get("LastUpdateCheck") == today:
+        return
+    try:
+        info = fetch_latest_release()
+    except Exception as exc:                       # offline, GitHub down, no release yet
+        log_text("update check skipped", repr(exc))
+        return
+    write_setting("LastUpdateCheck", today)
+    handle_release(info, interactive=False, mode=mode)
+
+
+def start_update_check():
+    threading.Thread(target=background_update_check, name="InspectrUpdate", daemon=False).start()
+
+
+# ================================================================ .db association
+def _winreg():
+    import winreg
+    return winreg
+
+
+def db_association_state():
+    """'off', 'registered' (listed in Open-with, not default) or 'default'."""
+    winreg = _winreg()
+    hkcu = winreg.HKEY_CURRENT_USER
+    try:
+        winreg.CloseKey(winreg.OpenKey(hkcu, rf"Software\Classes\{DB_PROGID}"))
+    except OSError:
+        return "off"
+    try:
+        with winreg.OpenKey(hkcu, r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+                                  r"\FileExts\.db\UserChoice") as key:
+            choice = winreg.QueryValueEx(key, "ProgId")[0]
+    except OSError:
+        choice = None
+    if choice:
+        return "default" if choice == DB_PROGID else "registered"
+    try:
+        default = winreg.QueryValue(hkcu, r"Software\Classes\.db")
+    except OSError:
+        default = ""
+    return "default" if default == DB_PROGID else "registered"
+
+
+def set_db_association(enable):
+    winreg = _winreg()
+    hkcu = winreg.HKEY_CURRENT_USER
+    base = rf"Software\Classes\{DB_PROGID}"
+    if enable:
+        for path, value in [(base, "QCoDeS database"),
+                            (base + r"\DefaultIcon", f"{EXE},0"),
+                            (base + r"\shell\open\command", f'"{EXE}" "%1"')]:
+            with winreg.CreateKey(hkcu, path) as key:
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, value)
+        with winreg.CreateKey(hkcu, r"Software\Classes\.db\OpenWithProgids") as key:
+            winreg.SetValueEx(key, DB_PROGID, 0, winreg.REG_NONE, b"")
+        with winreg.CreateKey(hkcu, r"Software\Classes\.db") as key:
+            try:
+                current = winreg.QueryValueEx(key, "")[0]
+            except OSError:
+                current = ""
+            if not current:                       # never take over another program's default
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, DB_PROGID)
+    else:
+        for path in (base + r"\shell\open\command", base + r"\shell\open", base + r"\shell",
+                     base + r"\DefaultIcon", base):
+            try:
+                winreg.DeleteKey(hkcu, path)
+            except OSError:
+                pass
+        try:
+            with winreg.OpenKey(hkcu, r"Software\Classes\.db\OpenWithProgids", 0,
+                                winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, DB_PROGID)
+        except OSError:
+            pass
+        try:
+            with winreg.OpenKey(hkcu, r"Software\Classes\.db", 0,
+                                winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+                if winreg.QueryValueEx(key, "")[0] == DB_PROGID:
+                    winreg.DeleteValue(key, "")
+        except OSError:
+            pass
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED
+    except Exception:
+        pass
+
+
+DB_CONFIRM_STEPS = ("Windows 規定「預設開啟程式」必須由你自己確認一次：\n\n"
+                    "1. 在任何一個 .db 檔上按右鍵 →「開啟檔案」→「選擇其他應用程式」\n"
+                    "2. 選「Inspectr」（沒看到的話，按「更多應用程式」）\n"
+                    "3. 按「一律」（或勾選「一律使用此應用程式開啟 .db 檔」）\n\n"
+                    "之後在檔案總管雙擊 .db 就會用 Inspectr 開啟。")
+
+
+# ================================================================ settings window
+def run_settings_dialog():
+    from plottr import QtGui, QtWidgets
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    if os.path.exists(ICON):
+        app.setWindowIcon(QtGui.QIcon(ICON))
+
+    dialog = QtWidgets.QDialog()
+    dialog.setWindowTitle(f"Inspectr 設定（v{VERSION}）")
+    dialog.setMinimumWidth(560)
+    root = QtWidgets.QVBoxLayout(dialog)
+
+    def group(title):
+        box = QtWidgets.QGroupBox(title)
+        layout = QtWidgets.QVBoxLayout(box)
+        root.addWidget(box)
+        return layout
+
+    def row(layout, *widgets):
+        line = QtWidgets.QHBoxLayout()
+        for w in widgets:
+            line.addWidget(w)
+        line.addStretch(1)
+        layout.addLayout(line)
+
+    # --- environment
+    env_layout = group("Python / conda 環境")
+    env_label = QtWidgets.QLabel()
+    env_label.setWordWrap(True)
+    env_button = QtWidgets.QPushButton("更換環境…")
+    env_layout.addWidget(env_label)
+    row(env_layout, env_button)
+
+    def refresh_env():
+        chosen = read_settings().get("PythonEnv") or sys.prefix
+        note = "" if os.path.normcase(chosen) == os.path.normcase(sys.prefix) else \
+            "\n（已更換，下次開啟 Inspectr 時生效）"
+        env_label.setText(chosen + note)
+
+    def change_env():
+        if os.path.exists(EXE):
+            subprocess.run([EXE, "--choose-env"])
+            refresh_env()
+        else:
+            show_message("找不到 Inspectr.exe，無法更換環境。")
+
+    env_button.clicked.connect(change_env)
+
+    # --- packages
+    pkg_layout = group("套件")
+    pkg_label = QtWidgets.QLabel()
+    pkg_button = QtWidgets.QPushButton("安裝缺少的套件")
+    pkg_layout.addWidget(pkg_label)
+    row(pkg_layout, pkg_button)
+
+    def refresh_packages():
+        status = package_status()
+        pkg_label.setText("\n".join(
+            f"{'✔' if ok else '✘'}  {name}  {version or ('已安裝' if ok else '未安裝')}"
+            for name, ok, version in status))
+        pkg_button.setEnabled(any(not ok for _, ok, _ in status))
+
+    def install_missing():
+        missing = [name for name, ok, _ in package_status() if not ok]
+        if missing and ask_yes_no(f"要安裝這些套件嗎？\n\n{', '.join(missing)}\n\n"
+                                  f"環境：{sys.prefix}\n（會開一個視窗顯示安裝進度，需要網路）"):
+            pip_install(missing)
+            refresh_packages()
+
+    pkg_button.clicked.connect(install_missing)
+
+    # --- updates
+    upd_layout = group("更新")
+    upd_layout.addWidget(QtWidgets.QLabel(f"目前版本：v{VERSION}"))
+    mode_combo = QtWidgets.QComboBox()
+    for _, text in UPDATE_MODES:
+        mode_combo.addItem(text)
+    current_mode = read_settings().get("UpdateMode", "auto")
+    mode_combo.setCurrentIndex(next((i for i, (m, _) in enumerate(UPDATE_MODES)
+                                     if m == current_mode), 0))
+    check_button = QtWidgets.QPushButton("立即檢查更新")
+    row(upd_layout, QtWidgets.QLabel("自動更新："), mode_combo, check_button)
+
+    def mode_changed(index):
+        write_setting("UpdateMode", UPDATE_MODES[index][0])
+
+    def check_now():
+        try:
+            info = fetch_latest_release()
+        except Exception as exc:
+            show_message(f"無法連線到 GitHub 檢查更新：\n{exc}")
+            return
+        write_setting("LastUpdateCheck", datetime.date.today().isoformat())
+        handle_release(info, interactive=True, mode=UPDATE_MODES[mode_combo.currentIndex()][0])
+
+    mode_combo.currentIndexChanged.connect(mode_changed)
+    check_button.clicked.connect(check_now)
+
+    # --- file association
+    assoc_layout = group("檔案關聯")
+    assoc_check = QtWidgets.QCheckBox("在檔案總管雙擊 .db 檔時，用 Inspectr 開啟")
+    assoc_label = QtWidgets.QLabel()
+    assoc_label.setWordWrap(True)
+    assoc_layout.addWidget(assoc_check)
+    assoc_layout.addWidget(assoc_label)
+
+    def refresh_assoc():
+        try:
+            state = db_association_state()
+        except Exception:
+            state = "off"
+        assoc_check.blockSignals(True)
+        assoc_check.setChecked(state != "off")
+        assoc_check.blockSignals(False)
+        assoc_label.setText({
+            "off": "目前：沒有關聯",
+            "registered": "目前：已加入「開啟檔案」清單，但還不是預設程式（請照提示確認一次）",
+            "default": "目前：雙擊 .db 會用 Inspectr 開啟",
+        }[state])
+
+    def assoc_toggled(checked):
+        try:
+            set_db_association(bool(checked))
+        except Exception as exc:
+            show_message(f"無法設定檔案關聯：\n{exc}")
+        refresh_assoc()
+        if checked and db_association_state() != "default":
+            show_info(DB_CONFIRM_STEPS)
+
+    assoc_check.toggled.connect(assoc_toggled)
+
+    # --- close
+    close_button = QtWidgets.QPushButton("關閉")
+    close_button.clicked.connect(dialog.accept)
+    bottom = QtWidgets.QHBoxLayout()
+    bottom.addStretch(1)
+    bottom.addWidget(close_button)
+    root.addLayout(bottom)
+
+    refresh_env()
+    refresh_packages()
+    refresh_assoc()
+    run = getattr(dialog, "exec", None) or getattr(dialog, "exec_")
+    run()
+
+
+# ================================================================ taskbar identity
 def set_app_identity():
     try:
         import ctypes
@@ -277,14 +823,23 @@ def use_inspectr_identity():
         pass
 
 
-# --------------------------------------------------------------------- main
+# ================================================================ main
 def main():
     sys.argv[0] = "plottr-inspectr"
     set_app_identity()
+    settings_mode = "--inspectr-settings" in sys.argv
+    if settings_mode:
+        sys.argv.remove("--inspectr-settings")
     try:
+        if settings_mode:
+            use_inspectr_identity()
+            install_error_hooks()
+            run_settings_dialog()
+            return 0
         from plottr.apps.inspectr import script
         use_inspectr_identity()
         install_error_hooks()
+        start_update_check()
         script()
     except SystemExit:
         raise

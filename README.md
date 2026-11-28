@@ -20,6 +20,10 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
 - Clear error messages, e.g. a missing package comes with the exact `pip install` command;
   errors while running (e.g. a `.db` that cannot be opened) are reported too
 - Error log: `%LOCALAPPDATA%\Inspectr\inspectr_error.log`
+- **Updates itself** from this repository's latest GitHub Release (auto / ask / off)
+- **One-click install** of missing packages (plottr, pyvisa, …) into the chosen environment
+- **Double-click `.db` files** to open them in Inspectr (optional, in Settings)
+- Settings window: environment, packages, updates, file association
 
 ## Requirements
 
@@ -44,11 +48,26 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
 |---|---|
 | Open | Start menu / Desktop / taskbar → *Inspectr* |
 | Open a `.db` | Drag it onto the Inspectr icon, or right-click → *Send to* → *Inspectr* |
-| Change environment | Start menu → *Inspectr 設定*, or hold **Shift** while opening Inspectr |
+| Settings (environment, packages, updates, `.db` association) | Start menu → *Inspectr 設定* |
+| Change environment quickly | Hold **Shift** while opening Inspectr |
+| Double-click `.db` files | Settings → tick the file-association box, then confirm once in Windows: right-click a `.db` → *Open with* → *Choose another app* → *Inspectr* → *Always* |
 | See errors live | Double-click `Inspectr_debug.bat` |
 | Uninstall | *Settings → Apps → Installed apps → Inspectr → Uninstall*, then delete the folder |
 
-Command line: `Inspectr.exe [file.db] [--settings] [--debug] [--install] [--uninstall]`
+Command line: `Inspectr.exe [file.db] [--settings] [--choose-env] [--debug] [--install] [--uninstall]`
+
+### Updates
+
+Inspectr checks this repository's latest release at most once a day. Default: download and
+install automatically (takes effect the next time Inspectr starts). Change it in
+*Settings → Updates*: automatic / ask first / off. Only `https://github.com` downloads are
+accepted, the release zip must contain `Inspectr.exe` and `inspectr_launcher.py`, and a failed
+update is rolled back.
+
+**Publishing an update:** bump `APP_VERSION` in `src/inspectr.c`, the version in `src/inspectr.rc`
+and `VERSION` in `inspectr_launcher.py`, commit, then create a GitHub release with a higher tag
+(e.g. `v1.4.1`). GitHub Actions builds and attaches `Inspectr-windows.zip`, which every
+installed Inspectr picks up.
 
 ## Build from source
 
@@ -84,6 +103,9 @@ plottr-inspectr 的 Windows 桌面啟動器（**非官方**，不包含 plottr�
 
 **使用**
 - 開始功能表 / 桌面 / 工作列點 Inspectr；把 `.db` 拖到圖示上或右鍵「傳送到」直接開啟。
-- 換環境：開始功能表「Inspectr 設定」，或按住 Shift 開啟。
+- 設定（環境、套件、更新、雙擊 .db 開啟）：開始功能表「Inspectr 設定」；快速換環境：按住 Shift 開啟。
+- 自動更新：每天最多檢查一次 GitHub 最新版本，預設自動下載安裝（下次開啟生效），可改成「先詢問」或「不檢查」。
+- 缺少套件（plottr、pyvisa…）時會詢問並一鍵安裝。
+- 雙擊 .db 開啟：在設定勾選後，依提示在 Windows 確認一次（右鍵 .db →「開啟檔案」→「選擇其他應用程式」→ Inspectr →「一律」）。
 - 錯誤紀錄：`%LOCALAPPDATA%\Inspectr\inspectr_error.log`；即時訊息：`Inspectr_debug.bat`。
 - 移除：設定 → 應用程式 → Inspectr → 解除安裝。

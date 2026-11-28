@@ -1,11 +1,13 @@
 /*
- * Inspectr.exe  v1.3.0
+ * Inspectr.exe  v1.4.0
  * Unofficial Windows desktop launcher for plottr-inspectr (QCoDeS).
  * https://github.com/Yeep112/inspectr-launcher   (MIT License)
  *
  *   Inspectr.exe                 start plottr-inspectr (no console window)
  *   Inspectr.exe "file.db"       start with this database (drag & drop works)
- *   Inspectr.exe --settings      choose which Python/conda environment to use
+ *   Inspectr.exe --settings      settings window (environment, packages, updates,
+ *                                .db file association)
+ *   Inspectr.exe --choose-env    choose the Python/conda environment
  *                                (or hold Shift while starting Inspectr)
  *   Inspectr.exe --debug         start with a console window to see errors
  *   Inspectr.exe --install       Start menu / Desktop / Send-to shortcuts + Apps list
@@ -31,11 +33,12 @@
 #include <stdlib.h>
 
 #define APP_NAME      L"Inspectr"
-#define APP_VERSION   L"1.3.0"
+#define APP_VERSION   L"1.4.0"
 #define APP_ID        L"Yeep.Inspectr"
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Inspectr"
 #define SETTINGS_KEY  L"Software\\Yeep\\Inspectr"
 #define MAX_CANDIDATES 256
+#define DB_PROGID     L"Yeep.Inspectr.db"
 
 /* PKEY_AppUserModel_ID = {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5 */
 static const PROPERTYKEY PKEY_AUMID = {
@@ -129,6 +132,52 @@ static int is_valid_env(const wchar_t *env) {
     return file_exists(module);
 }
 
+static int has_python(const wchar_t *env) {
+    wchar_t a[MAX_PATH], b[MAX_PATH];
+    return env && *env && env_python(env, a, b);
+}
+
+static void prepend_path(const wchar_t *env);   /* defined below */
+
+/* run "python -m pip install <packages>" in a visible console and wait */
+static void run_pip_install(const wchar_t *env, const wchar_t *packages) {
+    wchar_t pythonw[MAX_PATH], python[MAX_PATH], cmd_exe[MAX_PATH];
+    if (!env_python(env, pythonw, python)) return;
+    GetSystemDirectoryW(cmd_exe, MAX_PATH);
+    wcscat(cmd_exe, L"\\cmd.exe");
+    prepend_path(env);                       /* conda DLLs (e.g. SSL for pip) */
+    wchar_t command[4 * MAX_PATH];
+    swprintf(command, 4 * MAX_PATH,
+             L"\"%ls\" /c \"\"%ls\" -m pip install %ls || "
+             L"(echo. & echo Install failed - see the messages above. & pause)\"",
+             cmd_exe, python, packages);
+    STARTUPINFOW si;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(cmd_exe, command, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL,
+                        &si, &pi))
+        return;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
+/* env has Python but no plottr: offer to install it. returns 1 if plottr is now there */
+static int offer_install_plottr(const wchar_t *env) {
+    wchar_t text[MAX_PATH + 300];
+    swprintf(text, MAX_PATH + 300,
+             L"這個環境還沒有安裝 plottr：\n%ls\n\n"
+             L"要現在幫你安裝嗎？\n（會開一個視窗顯示安裝進度，需要網路，約 1～3 分鐘）",
+             env);
+    if (MessageBoxW(NULL, text, APP_NAME, MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) != IDYES)
+        return 0;
+    run_pip_install(env, L"plottr");
+    if (is_valid_env(env)) return 1;
+    msg(L"plottr 沒有安裝成功，請查看安裝視窗中的錯誤訊息。", MB_ICONERROR);
+    return 0;
+}
+
 /* user picked e.g. ...\Scripts or ...\Lib\site-packages\plottr: walk up a bit */
 static int normalize_env(wchar_t *path) {
     wchar_t p[MAX_PATH];
@@ -137,6 +186,23 @@ static int normalize_env(wchar_t *path) {
     strip_trailing_slash(p);
     for (int i = 0; i < 5; i++) {
         if (is_valid_env(p)) {
+            wcscpy(path, p);
+            return 1;
+        }
+        size_t before = wcslen(p);
+        parent_dir(p);
+        if (wcslen(p) == before) break;
+    }
+    return 0;
+}
+
+static int normalize_python_env(wchar_t *path) {
+    wchar_t p[MAX_PATH];
+    wcsncpy(p, path, MAX_PATH - 1);
+    p[MAX_PATH - 1] = 0;
+    strip_trailing_slash(p);
+    for (int i = 0; i < 3; i++) {
+        if (has_python(p)) {
             wcscpy(path, p);
             return 1;
         }
@@ -338,6 +404,15 @@ static int ask_user_for_env(wchar_t *env, const wchar_t *start) {
             wcscpy(env, picked);
             return 1;
         }
+        wchar_t py_env[MAX_PATH];
+        wcscpy(py_env, picked);
+        if (normalize_python_env(py_env)) {
+            if (offer_install_plottr(py_env)) {
+                wcscpy(env, py_env);
+                return 1;
+            }
+            continue;                         /* let the user pick again */
+        }
         wchar_t text[MAX_PATH + 400];
         swprintf(text, MAX_PATH + 400,
                  L"這個資料夾裡找不到 plottr：\n%ls\n\n"
@@ -411,14 +486,20 @@ static int resolve_env(int force_choose, wchar_t *env) {
         }
         if (!chosen && !ask_user_for_env(env, NULL)) return 0;
     } else {
+        for (int i = 0; i < g_ncand; i++) {         /* qcodes env without plottr? */
+            if (_wcsicmp(base_name(g_cand[i]), L"qcodes") == 0 && has_python(g_cand[i]) &&
+                offer_install_plottr(g_cand[i])) {
+                wcscpy(env, g_cand[i]);
+                save_env(env);
+                return 1;
+            }
+        }
         if (MessageBoxW(NULL,
                         L"這台電腦找不到安裝了 plottr 的 Python 環境。\n\n"
                         L"• 已經安裝：按「確定」，選擇那個環境的資料夾\n"
                         L"  （例如 E:\\Anaconda\\envs\\qcodes）\n"
-                        L"• 還沒安裝：先在 Anaconda Prompt 輸入\n"
-                        L"      conda activate 你的環境名稱\n"
-                        L"      pip install plottr\n"
-                        L"  再重新開啟 Inspectr",
+                        L"• 還沒安裝：按「確定」選擇你的 conda 環境資料夾，\n"
+                        L"  Inspectr 會詢問是否幫你安裝 plottr",
                         APP_NAME, MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) != IDOK)
             return 0;
         if (!ask_user_for_env(env, NULL)) return 0;
@@ -534,12 +615,53 @@ static void remember_declined(void) {
     }
 }
 
+/* if the .db association exists (enabled in Settings), point it at this exe */
+static void refresh_db_association(void) {
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\" DB_PROGID, 0, KEY_READ, &key)
+        != ERROR_SUCCESS)
+        return;
+    RegCloseKey(key);
+    wchar_t command[MAX_PATH + 16], icon[MAX_PATH + 4];
+    swprintf(command, MAX_PATH + 16, L"\"%ls\" \"%%1\"", g_exe);
+    swprintf(icon, MAX_PATH + 4, L"%ls,0", g_exe);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\" DB_PROGID L"\\shell\\open\\command",
+                        0, NULL, 0, KEY_WRITE, NULL, &key, NULL) == ERROR_SUCCESS) {
+        reg_str(key, NULL, command);
+        RegCloseKey(key);
+    }
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\" DB_PROGID L"\\DefaultIcon", 0,
+                        NULL, 0, KEY_WRITE, NULL, &key, NULL) == ERROR_SUCCESS) {
+        reg_str(key, NULL, icon);
+        RegCloseKey(key);
+    }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+}
+
+static void remove_db_association(void) {
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" DB_PROGID);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\.db\\OpenWithProgids", DB_PROGID);
+    wchar_t value[128];
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\.db", NULL, RRF_RT_REG_SZ, NULL, value,
+                     &size) == ERROR_SUCCESS && _wcsicmp(value, DB_PROGID) == 0) {
+        HKEY key;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\.db", 0, KEY_SET_VALUE, &key)
+            == ERROR_SUCCESS) {
+            RegDeleteValueW(key, NULL);
+            RegCloseKey(key);
+        }
+    }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+}
+
 static int install(int quiet) {
     HRESULT a = make_link(&FOLDERID_Programs, APP_NAME, NULL, 1);
     HRESULT b = make_link(&FOLDERID_Programs, L"Inspectr 設定", L"--settings", 0);
     HRESULT c = make_link(&FOLDERID_Desktop, APP_NAME, NULL, 0);
     HRESULT d = make_link(&FOLDERID_SendTo, APP_NAME, NULL, 0);
     int r = register_app();
+    refresh_db_association();
     if (FAILED(a) || FAILED(b) || FAILED(c) || FAILED(d) || !r) {
         msg(L"安裝時有部分步驟失敗（捷徑或應用程式清單）。\n"
             L"程式本身仍可直接雙擊 Inspectr.exe 使用。", MB_ICONWARNING);
@@ -550,7 +672,7 @@ static int install(int quiet) {
             L"• 開始功能表搜尋「Inspectr」，右鍵可釘選到工作列\n"
             L"• 桌面已建立捷徑\n"
             L"• .db 檔按右鍵 → 傳送到 → Inspectr\n"
-            L"• 換環境：開始功能表「Inspectr 設定」，或按住 Shift 開啟 Inspectr\n"
+            L"• 設定（環境、套件、更新、雙擊 .db 開啟）：開始功能表「Inspectr 設定」\n"
             L"• 移除：設定 → 應用程式 → Inspectr → 解除安裝\n\n"
             L"※ 之後若移動 Inspectr 資料夾，請再執行一次 Inspectr.exe 並按「是」安裝。",
             MB_ICONINFORMATION);
@@ -564,8 +686,9 @@ static int uninstall(void) {
     remove_link(&FOLDERID_SendTo, APP_NAME);
     RegDeleteTreeW(HKEY_CURRENT_USER, UNINSTALL_KEY);
     RegDeleteTreeW(HKEY_CURRENT_USER, SETTINGS_KEY);
+    remove_db_association();
     DeleteFileW(g_ini);
-    msg(L"Inspectr 的捷徑、應用程式清單項目與設定已移除。\n"
+    msg(L"Inspectr 的捷徑、應用程式清單項目、.db 檔案關聯與設定已移除。\n"
         L"如果不再需要，可以直接刪除 Inspectr 資料夾。", MB_ICONINFORMATION);
     return 0;
 }
@@ -586,7 +709,7 @@ static void prepend_path(const wchar_t *env) {
     free(path);
 }
 
-static int launch(const wchar_t *env, const wchar_t *db_path, int debug) {
+static int launch(const wchar_t *env, const wchar_t *db_path, int debug, int settings) {
     wchar_t pythonw[MAX_PATH], python[MAX_PATH], script[MAX_PATH];
     if (!env_python(env, pythonw, python)) {
         msg(L"找不到環境裡的 pythonw.exe，請用「Inspectr 設定」重新選擇環境。", MB_ICONERROR);
@@ -609,7 +732,9 @@ static int launch(const wchar_t *env, const wchar_t *db_path, int debug) {
 
     const wchar_t *program = debug ? python : pythonw;
     wchar_t command[4 * MAX_PATH];
-    if (db_path && *db_path)
+    if (settings)
+        swprintf(command, 4 * MAX_PATH, L"\"%ls\" \"%ls\" --inspectr-settings", program, script);
+    else if (db_path && *db_path)
         swprintf(command, 4 * MAX_PATH, L"\"%ls\" \"%ls\" --dbpath \"%ls\"", program, script, db_path);
     else
         swprintf(command, 4 * MAX_PATH, L"\"%ls\" \"%ls\"", program, script);
@@ -631,6 +756,22 @@ static int launch(const wchar_t *env, const wchar_t *db_path, int debug) {
     return 0;
 }
 
+/* the updater renames replaced files to *.old (a running file cannot be deleted) */
+static void cleanup_old_files(void) {
+    wchar_t pattern[MAX_PATH], file[MAX_PATH];
+    swprintf(pattern, MAX_PATH, L"%ls\\*.old", g_dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            swprintf(file, MAX_PATH, L"%ls\\%ls", g_dir, fd.cFileName);
+            DeleteFileW(file);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 /* -------------------------------------------------------------------- main */
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     (void)inst; (void)prev; (void)cmdline; (void)show;
@@ -640,16 +781,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
 
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    int want_install = 0, want_uninstall = 0, want_settings = 0, want_debug = 0;
+    int want_install = 0, want_uninstall = 0, want_settings = 0, want_debug = 0, want_choose = 0;
     const wchar_t *db_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (_wcsicmp(argv[i], L"--install") == 0) want_install = 1;
         else if (_wcsicmp(argv[i], L"--uninstall") == 0) want_uninstall = 1;
         else if (_wcsicmp(argv[i], L"--settings") == 0) want_settings = 1;
         else if (_wcsicmp(argv[i], L"--debug") == 0) want_debug = 1;
+        else if (_wcsicmp(argv[i], L"--choose-env") == 0) want_choose = 1;
         else if (!db_path) db_path = argv[i];
     }
-    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) want_settings = 1;   /* Shift + open */
+    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) want_choose = 1;     /* Shift + open */
+    cleanup_old_files();
 
     int result = 0;
     if (want_install) {
@@ -657,6 +800,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     } else if (want_uninstall) {
         result = uninstall();
     } else {
+        if (reg_matches_exe(UNINSTALL_KEY, L"DisplayIcon"))
+            register_app();                     /* keep version in Apps list current */
         if (!already_asked()) {
             int answer = MessageBoxW(NULL,
                 L"要把 Inspectr 安裝到開始功能表、桌面與「傳送到」嗎？\n\n"
@@ -666,15 +811,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
             else remember_declined();
         }
         wchar_t env[MAX_PATH] = L"";
-        if (!resolve_env(want_settings, env)) {
+        if (!resolve_env(want_choose, env)) {
             result = 1;
-        } else if (want_settings && !db_path && !want_debug) {
+        } else if (want_choose && !db_path && !want_debug && !want_settings) {
             wchar_t text[MAX_PATH + 200];
             swprintf(text, MAX_PATH + 200,
                      L"已設定使用：\n%ls\n\n之後在這台電腦開啟 Inspectr 都會使用這個環境。", env);
             msg(text, MB_ICONINFORMATION);
         } else {
-            result = launch(env, db_path, want_debug);
+            result = launch(env, db_path, want_debug, want_settings);
         }
     }
 

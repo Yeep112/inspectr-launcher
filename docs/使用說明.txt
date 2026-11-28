@@ -1,13 +1,11 @@
-﻿Inspectr v1.3.0 — plottr-inspectr 桌面啟動器（非官方）
+﻿Inspectr v1.4.0 — plottr-inspectr 桌面啟動器（非官方）
 =====================================================
 https://github.com/Yeep112/inspectr-launcher
 
 【需求】
 - Windows 10 / 11
-- 一個已安裝 plottr 的 Python 或 conda 環境（例如 qcodes 環境）
-  還沒安裝：Anaconda Prompt 輸入
-      conda activate 你的環境名稱
-      pip install plottr
+- 一個 Python 或 conda 環境（例如 qcodes 環境）
+  還沒有 plottr 也沒關係：選好環境後，Inspectr 會詢問並幫你安裝。
 
 【安裝】
 1. 解壓縮，把 Inspectr 資料夾放到固定位置（例如 D:\Tools\Inspectr），之後不要移動。
@@ -18,6 +16,7 @@ https://github.com/Yeep112/inspectr-launcher
    - 只找到一個，或有一個叫 qcodes：直接使用
    - 找到好幾個：逐一詢問要用哪一個
    - 找不到：讓你選環境資料夾（例如 E:\Anaconda\envs\qcodes）
+   - 選的環境沒有 plottr：詢問後一鍵安裝
    選好後存在這台電腦，下次直接開。
 
 【使用】
@@ -25,11 +24,19 @@ https://github.com/Yeep112/inspectr-launcher
 - 帶 .db 開啟：把 .db 拖到 Inspectr 圖示上，或 .db 右鍵 → 傳送到 → Inspectr。
 - 釘選：開始功能表搜尋 Inspectr → 右鍵 → 釘選到工作列。
 
-【換環境】
-- 開始功能表「Inspectr 設定」，或按住 Shift 再開 Inspectr。
+【設定】（開始功能表「Inspectr 設定」）
+- Python / conda 環境：顯示目前環境，可「更換環境」（也可以按住 Shift 再開 Inspectr）
+- 套件：顯示 plottr / qcodes / pyvisa 是否已安裝，可「安裝缺少的套件」
+- 更新：自動下載並安裝（預設）／有新版時先詢問／不自動檢查；「立即檢查更新」
+- 檔案關聯：勾選「雙擊 .db 用 Inspectr 開啟」後，Windows 規定要你確認一次：
+    在任一 .db 檔按右鍵 →「開啟檔案」→「選擇其他應用程式」→ 選 Inspectr → 按「一律」
+
+【自動更新】
+- 每天最多檢查一次 GitHub 上的最新版本；更新完成後「下次開啟」生效。
+- 只會從 github.com 下載；更新失敗會自動還原成原本的版本。
 
 【出問題時】
-- 會跳出視窗說明原因（例如缺少套件，會直接給安裝指令）。
+- 會跳出視窗說明原因；缺少套件時會問你要不要直接安裝。
 - 完整錯誤：%LOCALAPPDATA%\Inspectr\inspectr_error.log
   （在檔案總管網址列貼上這個路徑即可打開）
 - 雙擊 Inspectr_debug.bat，可用黑色視窗看即時訊息。
