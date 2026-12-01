@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.5.0  (Windows + macOS)
+"""Inspectr launcher v1.5.1  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -229,7 +229,7 @@ def write_log(text):
 
 def versions():
     parts = [f"Inspectr {VERSION}", f"Python {sys.version.split()[0]}"]
-    for name in ("plottr", "qcodes"):
+    for name in ("plottr", "qcodes", "matplotlib"):
         module = sys.modules.get(name)
         if module is not None:
             parts.append(f"{name} {getattr(module, '__version__', '?')}")
@@ -349,16 +349,311 @@ def handle_missing_module(exc):
     return False
 
 
+# ================================================================ DLL problems (Windows)
+# "ImportError: DLL load failed while importing ft2font: 找不到指定的模組" means a DLL that a
+# compiled module (.pyd) needs could not be found: usually the Microsoft Visual C++ runtime
+# is missing / too old, or the package (e.g. matplotlib) is broken or a conda/pip mix.
+VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"   # Microsoft, free
+VC_RUNTIME_PREFIXES = ("msvcp140", "vcruntime140", "concrt140", "vcomp140")
+_dll_dir_handles = []
+
+
+def env_dll_dirs(prefix):
+    """The folders `conda activate` puts on PATH (Windows)."""
+    return [prefix,
+            os.path.join(prefix, "Library", "mingw-w64", "bin"),
+            os.path.join(prefix, "Library", "usr", "bin"),
+            os.path.join(prefix, "Library", "bin"),
+            os.path.join(prefix, "Scripts"),
+            os.path.join(prefix, "bin")]
+
+
+def prepare_windows_dll_search():
+    """Python 3.8+ does not use PATH to find the DLLs of compiled modules, so
+    without `conda activate` e.g. matplotlib's ft2font may miss freetype.dll."""
+    if not IS_WINDOWS or not hasattr(os, "add_dll_directory"):
+        return
+    seen = set()
+    prefixes = [sys.prefix, getattr(sys, "base_prefix", sys.prefix)]
+    for folder in [os.path.dirname(sys.executable)] + sum((env_dll_dirs(p) for p in prefixes), []):
+        key = os.path.normcase(os.path.abspath(folder))
+        if key in seen or not os.path.isdir(folder):
+            continue
+        seen.add(key)
+        try:
+            _dll_dir_handles.append(os.add_dll_directory(folder))
+        except OSError:
+            pass
+
+
+def is_dll_load_error(exc):
+    return (IS_WINDOWS and isinstance(exc, ImportError)
+            and not isinstance(exc, ModuleNotFoundError) and "DLL load failed" in str(exc))
+
+
+def pe_imports(path):
+    """Names of the DLLs a .pyd/.dll imports (reads the PE import table)."""
+    import struct
+    with open(path, "rb") as f:
+        data = f.read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        return []
+    sections, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    directories = opt + (112 if magic == 0x20B else 96)
+    import_rva = struct.unpack_from("<I", data, directories + 8)[0]
+    table = [struct.unpack_from("<IIII", data, opt + opt_size + 40 * i + 8) for i in range(sections)]
+
+    def offset(rva):
+        for vsize, vaddr, rawsize, rawptr in table:
+            if vaddr <= rva < vaddr + max(vsize, rawsize):
+                return rva - vaddr + rawptr
+        raise ValueError("bad RVA")
+
+    names, pos = [], offset(import_rva) if import_rva else None
+    while pos is not None and pos + 20 <= len(data):
+        descriptor = struct.unpack_from("<IIIII", data, pos)
+        if not any(descriptor):
+            break
+        start = offset(descriptor[3])
+        names.append(data[start:data.index(b"\0", start)].decode("ascii", "replace"))
+        pos += 20
+    return names
+
+
+def missing_dlls(pyd_path):
+    """Which DLLs imported by pyd_path cannot be loaded here (direct dependencies only)."""
+    import ctypes
+    missing = []
+    folder = os.path.dirname(pyd_path)
+    # pip wheels keep their own DLLs next to the .pyd or in site-packages\<package>.libs
+    local_dirs = [folder]
+    site = folder
+    while os.path.dirname(site) != site and os.path.basename(os.path.dirname(site)).lower() != "site-packages":
+        site = os.path.dirname(site)
+    local_dirs.append(site + ".libs")
+    for name in pe_imports(pyd_path):
+        lower = name.lower()
+        if lower.startswith(("api-ms-win-", "ext-ms-")):
+            continue
+        local = next((os.path.join(d, name) for d in local_dirs
+                      if os.path.exists(os.path.join(d, name))), None)
+        try:
+            ctypes.WinDLL(local or name)
+        except OSError as exc:
+            missing.append(f"{name} ({exc})")
+    return missing
+
+
+def vc_runtime_version():
+    """Installed Visual C++ 2015-2022 x64 runtime version, or None."""
+    try:
+        winreg = _winreg()
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64",
+                            0, winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)) as key:
+            if winreg.QueryValueEx(key, "Installed")[0]:
+                return str(winreg.QueryValueEx(key, "Version")[0])
+    except Exception:
+        pass
+    return None
+
+
+def conda_packages():
+    """[(conda package name, set of files)] of this environment, [] if not conda."""
+    folder = os.path.join(sys.prefix, "conda-meta")
+    result = []
+    try:
+        names = [n for n in os.listdir(folder) if n.endswith(".json")]
+    except OSError:
+        return result
+    for name in names:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                meta = json.load(f)
+            files = {p.replace("\\", "/").lower() for p in meta.get("files") or []}
+            result.append((meta.get("name") or name.rsplit("-", 2)[0], files))
+        except Exception:
+            pass
+    return result
+
+
+def find_conda():
+    candidates = [os.environ.get("CONDA_EXE") or ""]
+    roots = [sys.prefix]
+    parent = os.path.dirname(os.path.abspath(sys.prefix))
+    if os.path.basename(parent).lower() == "envs":
+        roots.append(os.path.dirname(parent))
+    for root in roots:
+        candidates += [os.path.join(root, "Scripts", "conda.exe"),
+                       os.path.join(root, "condabin", "conda.bat")]
+    return next((c for c in candidates if c and os.path.isfile(c)), None)
+
+
+def pip_names_for(module):
+    try:
+        from importlib import metadata
+        dists = metadata.packages_distributions().get(module)
+        if dists:
+            return sorted(set(dists))
+    except Exception:
+        pass
+    return [PIP_NAMES.get(module, module)]
+
+
+def run_in_console(args, title):
+    """Run a command in a visible console window; returns when it is closed."""
+    inner = (f'title {title} & {subprocess.list2cmdline(args)} || '
+             f'(echo. & echo Repair failed - see the messages above. & pause)')
+    try:
+        subprocess.run(f'cmd.exe /c "{inner}"', creationflags=0x10)    # CREATE_NEW_CONSOLE
+        return True
+    except OSError as exc:
+        log_text("repair failed to start", repr(exc))
+        return False
+
+
+def import_works(module_name):
+    """Try the import in a fresh Python (this process may hold half-loaded modules)."""
+    try:
+        result = subprocess.run([console_python(), os.path.abspath(__file__),
+                                 "--inspectr-import-check", module_name],
+                                capture_output=True, text=True, timeout=300,
+                                creationflags=0x08000000)              # CREATE_NO_WINDOW
+    except Exception as exc:
+        log_text("import check failed", repr(exc))
+        return False
+    if result.returncode != 0:
+        log_text(f"import check: {module_name} still fails", result.stderr[-3000:])
+    return result.returncode == 0
+
+
+def handle_dll_load_error(exc):
+    """Diagnose the missing DLL and offer an automatic repair.
+    Returns True if Inspectr was restarted after a successful repair."""
+    module_name = getattr(exc, "name", None) or ""
+    pyd_path = getattr(exc, "path", None) or ""
+    if not module_name:
+        match = re.search(r"while importing (\w+)", str(exc))
+        module_name = match.group(1) if match else ""
+    top = module_name.split(".")[0] or "matplotlib"
+
+    missing = []
+    if pyd_path and os.path.isfile(pyd_path):
+        try:
+            missing = missing_dlls(pyd_path)
+        except Exception as diag_exc:
+            log_text("DLL diagnosis failed", repr(diag_exc))
+    vc_version = vc_runtime_version()
+    vc_missing = any(m.lower().startswith(VC_RUNTIME_PREFIXES) for m in missing)
+    log_text("DLL load diagnosis",
+             f"module : {module_name}\nfile   : {pyd_path}\nmissing: {missing or '(unknown)'}\n"
+             f"VC++ runtime x64: {vc_version or 'not installed'}\n"
+             f"conda-meta: {os.path.isdir(os.path.join(sys.prefix, 'conda-meta'))}, "
+             f"conda: {find_conda()}")
+
+    detail = f"{type(exc).__name__}: {exc}\n\n環境：{sys.prefix}\n"
+    if missing:
+        detail += "找不到的 DLL：\n" + "\n".join(f"  • {m.split(' (')[0]}" for m in missing) + "\n"
+
+    if vc_missing or (not vc_version and not missing):
+        if ask_yes_no(f"Inspectr 啟動失敗：\n\n{detail}\n"
+                      f"這台電腦缺少（或版本太舊）Microsoft Visual C++ 執行階段。\n\n"
+                      f"要打開微軟官方下載嗎？\n"
+                      f"下載後執行 vc_redist.x64.exe 安裝，裝好再開一次 Inspectr。\n"
+                      f"（免費；需要系統管理員權限）\n\n完整錯誤記錄在：\n{LOG_PATH}"):
+            open_page(VC_REDIST_URL)
+        if vc_missing:
+            return False
+
+    rounds = int(os.environ.get("INSPECTR_PIP_ROUND", "0") or 0)
+    if rounds >= MAX_PIP_ROUNDS:
+        show_message(f"Inspectr 啟動失敗：\n\n{detail}\n自動修復後仍然失敗。\n\n完整錯誤記錄在：\n{LOG_PATH}")
+        return False
+
+    # which conda packages own the module and the missing DLLs
+    owners = []
+    conda_exe = find_conda()
+    if conda_exe:
+        wanted_files = [f"lib/site-packages/{top.lower()}/"]
+        wanted_dlls = [m.split(" (")[0].lower() for m in missing]
+        for name, files in conda_packages():
+            if any(f.startswith(wanted_files[0]) for f in files) or any(
+                    f.rsplit("/", 1)[-1] in wanted_dlls for f in files):
+                owners.append(name)
+    pip_names = pip_names_for(top)
+    attempts = []
+    if conda_exe and owners:
+        attempts.append(("conda", [conda_exe, "install", "-y", "-p", sys.prefix,
+                                   "--force-reinstall", *sorted(set(owners))]))
+    attempts.append(("pip", [console_python(), "-m", "pip", "install", "--force-reinstall",
+                             "--no-deps", "--no-cache-dir", *pip_names]))
+    plan = " ".join(sorted(set(owners))) if attempts[0][0] == "conda" else " ".join(pip_names)
+    if not ask_yes_no(f"Inspectr 啟動失敗：\n\n{detail}\n"
+                      f"通常是 {top} 安裝壞了（或 conda / pip 混裝）。\n\n"
+                      f"要現在自動修復嗎？會重新安裝：{plan}\n"
+                      f"（會開一個視窗顯示進度，需要網路，約 1～3 分鐘）\n\n"
+                      f"完整錯誤記錄在：\n{LOG_PATH}"):
+        return False
+    for kind, command in attempts:
+        log_text(f"DLL repair ({kind})", subprocess.list2cmdline(command))
+        if run_in_console(command, f"Inspectr repair ({kind})") and import_works(module_name or top):
+            os.environ["INSPECTR_PIP_ROUND"] = str(rounds + 1)
+            relaunch()
+            return True
+    show_message(f"自動修復沒有成功。\n\n{detail}\n"
+                 f"可以試試：\n"
+                 f"1. 安裝 Microsoft Visual C++ 執行階段：\n   {VC_REDIST_URL}\n"
+                 f"2. 在「Anaconda Prompt」輸入：\n"
+                 f"   conda activate \"{sys.prefix}\"\n"
+                 f"   pip install --force-reinstall --no-deps {' '.join(pip_names)}\n\n"
+                 f"完整錯誤記錄在：\n{LOG_PATH}")
+    return False
+
+
+def offer_update_after_failure():
+    """A broken start skips the normal update check; a newer version may fix it."""
+    if read_settings().get("UpdateMode", "auto") == "off":
+        return False
+    try:
+        info = fetch_latest_release(timeout=5)
+    except Exception as exc:
+        log_text("update check after failure skipped", repr(exc))
+        return False
+    if not info or info["version"] <= parse_version(VERSION) or not info["url"]:
+        return False
+    if not ask_yes_no(f"GitHub 上有新版本 Inspectr {info['tag']}（目前 v{VERSION}），\n"
+                      f"可能已經修正這個問題。\n\n要現在更新並重新開啟嗎？"):
+        return False
+    if not do_update(info):
+        return False
+    try:
+        if IS_WINDOWS and os.path.isfile(EXE):
+            subprocess.Popen([EXE, *sys.argv[1:]], cwd=HERE)
+        else:
+            relaunch()
+    except OSError:
+        pass
+    return True
+
+
 # ================================================================ errors
 def report_startup_error(exc):
     path = log_exception("startup error", type(exc), exc, exc.__traceback__)
     if isinstance(exc, ModuleNotFoundError) and exc.name:
         handle_missing_module(exc)
         return
+    if is_dll_load_error(exc):
+        if not handle_dll_load_error(exc):
+            offer_update_after_failure()
+        return
     message = f"Inspectr 啟動失敗：\n\n{type(exc).__name__}: {exc}"
     if path:
         message += f"\n\n完整錯誤記錄在：\n{path}"
     show_message(message)
+    offer_update_after_failure()
 
 
 def report_runtime_error(exc_type, exc, tb, where="runtime error"):
@@ -1010,6 +1305,7 @@ def add_inspectr_menu(window):
 # ================================================================ main
 def main():
     sys.argv[0] = "plottr-inspectr"
+    prepare_windows_dll_search()
     set_app_identity()
     settings_mode = "--inspectr-settings" in sys.argv
     if settings_mode:
@@ -1035,7 +1331,16 @@ def main():
     return 0
 
 
+def import_check(module_name):
+    """Child process of import_works(): import like a real start would."""
+    prepare_windows_dll_search()
+    importlib.import_module(module_name)
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--inspectr-import-check":
+        sys.exit(import_check(sys.argv[2]))
     code = 1
     try:
         code = main()

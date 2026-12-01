@@ -1,5 +1,5 @@
 /*
- * Inspectr.exe  v1.4.0
+ * Inspectr.exe  v1.5.1
  * Unofficial Windows desktop launcher for plottr-inspectr (QCoDeS).
  * https://github.com/Yeep112/inspectr-launcher   (MIT License)
  *
@@ -33,7 +33,7 @@
 #include <stdlib.h>
 
 #define APP_NAME      L"Inspectr"
-#define APP_VERSION   L"1.4.0"
+#define APP_VERSION   L"1.5.1"
 #define APP_ID        L"Yeep.Inspectr"
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Inspectr"
 #define SETTINGS_KEY  L"Software\\Yeep\\Inspectr"
@@ -725,6 +725,9 @@ static int launch(const wchar_t *env, const wchar_t *db_path, int debug, int set
     prepend_path(env);
     SetEnvironmentVariableW(L"CONDA_PREFIX", env);
     SetEnvironmentVariableW(L"CONDA_DEFAULT_ENV", base_name(env));
+    /* conda's Python: also search the PATH entries above for DLLs of extension
+       modules (Python 3.8+ ignores PATH there; e.g. matplotlib ft2font -> freetype) */
+    SetEnvironmentVariableW(L"CONDA_DLL_SEARCH_MODIFICATION_ENABLE", L"1");
     SetEnvironmentVariableW(L"INSPECTR_EXE", g_exe);
     SetEnvironmentVariableW(L"INSPECTR_DATA_DIR", g_settings_dir);
     SetEnvironmentVariableW(L"INSPECTR_VERSION", APP_VERSION);

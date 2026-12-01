@@ -19,6 +19,9 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
 - Open a database directly: drag a `.db` onto the icon, or right-click → *Send to* → *Inspectr*
 - Clear error messages, e.g. a missing package comes with the exact `pip install` command;
   errors while running (e.g. a `.db` that cannot be opened) are reported too
+- `DLL load failed while importing ...` (e.g. matplotlib `ft2font`): finds the missing DLL and
+  offers a fix — the Microsoft Visual C++ runtime download, or a one-click reinstall of the
+  broken package (conda or pip). A failed start also checks for a newer Inspectr.
 - Error log: `%LOCALAPPDATA%\Inspectr\inspectr_error.log`
 - **Updates itself** from this repository's latest GitHub Release (auto / ask / off)
 - **One-click install** of missing packages (plottr, pyvisa, …) into the chosen environment
@@ -123,6 +126,8 @@ plottr-inspectr 的 Windows 桌面啟動器（**非官方**，不包含 plottr�
 - 缺少套件（plottr、pyvisa…）時會詢問並一鍵安裝。
 - 雙擊 .db 開啟：在設定勾選後，依提示在 Windows 確認一次（右鍵 .db →「開啟檔案」→「選擇其他應用程式」→ Inspectr →「一律」）。
 - 錯誤紀錄：`%LOCALAPPDATA%\Inspectr\inspectr_error.log`；即時訊息：`Inspectr_debug.bat`。
+- 出現「DLL load failed while importing ft2font」等錯誤：會找出缺少的 DLL，
+  提供 Visual C++ 執行階段下載或一鍵重新安裝壞掉的套件；啟動失敗時也會檢查新版。
 - 移除：設定 → 應用程式 → Inspectr → 解除安裝。
 
 **Mac**
