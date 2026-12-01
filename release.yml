@@ -1,0 +1,73 @@
+name: Build Inspectr (Windows + macOS)
+
+# Runs when a release is published on GitHub (or manually from the Actions tab).
+# Builds Inspectr.exe from src/ and attaches Inspectr-windows.zip to the release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install C compiler (zig)
+        run: python -m pip install ziglang
+
+      - name: Build Inspectr.exe
+        working-directory: src
+        run: >
+          python -m ziglang cc -target x86_64-windows-gnu -O2 -municode
+          "-Wl,--subsystem,windows" inspectr.c inspectr.rc -o ../Inspectr.exe
+          -lole32 -lshell32 -luuid -ladvapi32 -luser32
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/Inspectr | Out-Null
+          Copy-Item Inspectr.exe, inspectr_launcher.py, inspectr.ico, Inspectr_debug.bat, LICENSE dist/Inspectr/
+          Copy-Item docs/* dist/Inspectr/
+          Compress-Archive -Path dist/Inspectr -DestinationPath Inspectr-windows.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inspectr-windows
+          path: Inspectr-windows.zip
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" Inspectr-windows.zip --clobber
+
+  build-macos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the macOS app bundle
+        run: python macos/make_app.py dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inspectr-macos
+          path: dist/Inspectr-macos.zip
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/Inspectr-macos.zip --clobber --repo "${{ github.repository }}"

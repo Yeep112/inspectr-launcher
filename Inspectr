@@ -1,0 +1,265 @@
+#!/bin/bash
+# Inspectr v1.5.0 for macOS - the executable inside Inspectr.app/Contents/MacOS
+# Finds a conda/Python environment that has plottr (automatically, or asks),
+# remembers it per Mac, and runs inspectr_launcher.py with it.
+# Unofficial launcher. https://github.com/Yeep112/inspectr-launcher  (MIT License)
+
+APP_NAME="Inspectr"
+APP_KEY="Inspectr"
+SECTION="Inspectr"
+REQUIRED_PKG="plottr"
+REQUIRED_REL="plottr/apps/inspectr.py"
+PKG_LABEL="plottr"
+LAUNCHER_PY="inspectr_launcher.py"
+SETTINGS_FLAG="--inspectr-settings"
+FILE_FLAG="--dbpath"
+ENV_PREFIX="INSPECTR"
+VERSION="1.5.0"
+PREFERRED_ENV="qcodes"
+NL=$'\n'
+
+SELF="$0"
+case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
+MACOS_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+SELF="$MACOS_DIR/$(basename "$SELF")"
+RESOURCES="$(cd "$MACOS_DIR/../Resources" && pwd)"
+DATA_DIR="${LAUNCHER_TEST_DATA_DIR:-$HOME/Library/Application Support/$APP_KEY}"
+INI="$DATA_DIR/settings.ini"
+LOG="$DATA_DIR/launcher_script.log"
+OSA="${LAUNCHER_TEST_OSASCRIPT:-/usr/bin/osascript}"
+mkdir -p "$DATA_DIR"
+
+log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
+
+# ------------------------------------------------------------------ dialogs
+# The text is passed as an argument to AppleScript, so it never needs escaping.
+dialog() {   # dialog TEXT BUTTONS DEFAULT [CANCEL]  -> prints the clicked button
+    local text="$1" buttons="$2" default="$3" cancel="$4" line
+    line="display dialog (item 1 of argv) with title \"$APP_NAME\" buttons $buttons default button \"$default\""
+    [ -n "$cancel" ] && line="$line cancel button \"$cancel\""
+    "$OSA" -e 'on run argv' -e 'activate' -e "$line with icon note" \
+           -e 'return button returned of result' -e 'end run' "$text" 2>/dev/null
+}
+alert() { dialog "$1" '{"好"}' "好" >/dev/null; }
+ask() { [ "$(dialog "$1" "{\"取消\", \"$2\"}" "$2" "取消")" = "$2" ]; }
+notify() {
+    "$OSA" -e 'on run argv' -e "display notification (item 1 of argv) with title \"$APP_NAME\"" \
+           -e 'end run' "$1" >/dev/null 2>&1
+}
+choose_from_list() {   # choose_from_list PROMPT ITEM...  -> chosen item ("" if cancelled)
+    local prompt="$1"; shift
+    "$OSA" -e 'on run argv' -e 'activate' \
+           -e 'set theItems to items 2 thru -1 of argv' \
+           -e "set chosen to choose from list theItems with title \"$APP_NAME\" with prompt (item 1 of argv) OK button name \"使用\" cancel button name \"自己選資料夾\"" \
+           -e 'if chosen is false then return ""' -e 'return item 1 of chosen' -e 'end run' \
+           "$prompt" "$@" 2>/dev/null
+}
+choose_folder() {
+    "$OSA" -e 'on run argv' -e 'activate' \
+           -e 'POSIX path of (choose folder with prompt (item 1 of argv))' -e 'end run' "$1" 2>/dev/null
+}
+
+# ------------------------------------------------------------------ settings.ini (shared with the Python launcher)
+read_setting() {
+    [ -f "$INI" ] || return 0
+    sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" "$INI" | tail -n 1 | tr -d '\r'
+}
+write_setting() {
+    local key="$1" value="$2" tmp="$INI.tmp.$$"
+    if [ -f "$INI" ] && grep -q "^\[$SECTION\]" "$INI"; then
+        awk -v k="$key" -v v="$value" -v sec="[$SECTION]" '
+            BEGIN { insec = 0; done = 0 }
+            /^\[/ { if (insec && !done) { print k "=" v; done = 1 } insec = ($0 == sec) }
+            { if (insec && $0 ~ ("^" k "[ \t]*=")) { if (!done) { print k "=" v; done = 1 } next } print }
+            END { if (!done) { if (!insec) print sec; print k "=" v } }' "$INI" > "$tmp" && mv "$tmp" "$INI"
+    else
+        { [ -f "$INI" ] && cat "$INI"; printf '[%s]\n%s=%s\n' "$SECTION" "$key" "$value"; } > "$tmp" && mv "$tmp" "$INI"
+    fi
+}
+
+# ------------------------------------------------------------------ environments
+has_python() { [ -x "$1/bin/python" ]; }
+is_valid_env() {
+    has_python "$1" || return 1
+    local f
+    for f in "$1"/lib/python3*/site-packages/$REQUIRED_REL; do [ -f "$f" ] && return 0; done
+    return 1
+}
+
+CANDIDATES=""
+add_cand() {
+    local d="${1%/}"
+    [ -n "$d" ] && [ -d "$d" ] || return 0
+    case "$NL$CANDIDATES" in *"$NL$d$NL"*) return 0 ;; esac
+    CANDIDATES="$CANDIDATES$d$NL"
+}
+add_root() {   # a conda root: itself + root/envs/*
+    [ -n "$1" ] && [ -d "$1" ] || return 0
+    add_cand "$1"
+    local e
+    for e in "$1"/envs/*; do [ -d "$e" ] && add_cand "$e"; done
+}
+collect_candidates() {
+    CANDIDATES=""
+    local line r
+    if [ -f "$HOME/.conda/environments.txt" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            [ -n "$line" ] && add_root "$line"
+        done < "$HOME/.conda/environments.txt"
+    fi
+    [ -n "$CONDA_EXE" ] && add_root "$(dirname "$(dirname "$CONDA_EXE")")"
+    for r in "$HOME/anaconda3" "$HOME/miniconda3" "$HOME/miniforge3" "$HOME/mambaforge" \
+             "$HOME/opt/anaconda3" "$HOME/opt/miniconda3" \
+             /opt/anaconda3 /opt/miniconda3 /opt/miniforge3 \
+             /opt/homebrew/anaconda3 /opt/homebrew/Caskroom/miniforge/base \
+             /opt/homebrew/Caskroom/miniconda/base /opt/homebrew/Caskroom/anaconda/base \
+             /usr/local/anaconda3 /usr/local/miniconda3 \
+             /usr/local/Caskroom/miniforge/base /usr/local/Caskroom/miniconda/base \
+             /usr/local/Caskroom/anaconda/base; do
+        add_root "$r"
+    done
+    for r in "$HOME/.conda/envs"/*; do add_cand "$r"; done
+}
+
+offer_install() {   # offer_install ENV -> 0 if the required package is now installed
+    local env="$1"
+    ask "這個環境還沒有安裝 $PKG_LABEL：$NL$env$NL${NL}要現在幫你安裝嗎？（需要網路，約 1～3 分鐘）" "安裝" || return 1
+    notify "正在安裝 $REQUIRED_PKG，完成後會通知你"
+    {
+        printf '\n===== %s  pip install %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$REQUIRED_PKG"
+        PATH="$env/bin:$PATH" "$env/bin/python" -m pip install "$REQUIRED_PKG"
+    } >> "$DATA_DIR/pip_install.log" 2>&1
+    if is_valid_env "$env"; then
+        notify "$REQUIRED_PKG 安裝完成"
+        return 0
+    fi
+    alert "$REQUIRED_PKG 沒有安裝成功。${NL}詳細訊息：$DATA_DIR/pip_install.log"
+    return 1
+}
+
+ask_for_folder() {   # sets ENV; returns 1 if the user gave up
+    local folder p i
+    while :; do
+        folder="$(choose_folder "選擇 conda / Python 環境資料夾（例如 ~/miniconda3/envs/qcodes）")"
+        [ -n "$folder" ] || return 1
+        folder="${folder%/}"
+        p="$folder"; i=0
+        while [ $i -lt 4 ] && [ -n "$p" ] && [ "$p" != "/" ]; do
+            if is_valid_env "$p"; then ENV="$p"; return 0; fi
+            p="$(dirname "$p")"; i=$((i + 1))
+        done
+        p="$folder"; i=0
+        while [ $i -lt 3 ] && [ -n "$p" ] && [ "$p" != "/" ]; do
+            if has_python "$p"; then
+                if offer_install "$p"; then ENV="$p"; return 0; fi
+                continue 2
+            fi
+            p="$(dirname "$p")"; i=$((i + 1))
+        done
+        ask "這個資料夾不是 Python 環境：$NL$folder$NL${NL}請選擇環境本身的資料夾（裡面有 bin/python）。${NL}在終端機輸入 conda env list 可以看到每個環境的位置。" "重新選擇" || return 1
+    done
+}
+
+pick_env() {   # sets ENV (and saves it); returns 1 if cancelled
+    local saved d n=0 qn=0 q="" chosen
+    saved="$(read_setting PythonEnv)"
+    if [ "$FORCE_CHOOSE" != 1 ] && [ -n "$saved" ] && is_valid_env "$saved"; then
+        ENV="$saved"; return 0
+    fi
+    collect_candidates
+    VALID=()
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        if is_valid_env "$d"; then
+            VALID+=("$d"); n=$((n + 1))
+            if [ "$(basename "$d")" = "$PREFERRED_ENV" ]; then q="$d"; qn=$((qn + 1)); fi
+        fi
+    done <<CANDS
+$CANDIDATES
+CANDS
+    ENV=""
+    if [ "$FORCE_CHOOSE" != 1 ] && [ $n -eq 1 ]; then ENV="${VALID[0]}"; fi
+    if [ "$FORCE_CHOOSE" != 1 ] && [ -z "$ENV" ] && [ $n -gt 1 ] && [ $qn -eq 1 ]; then ENV="$q"; fi
+    if [ -z "$ENV" ] && [ $n -ge 1 ]; then
+        chosen="$(choose_from_list "選擇要使用的環境（已安裝 $PKG_LABEL）：" "${VALID[@]}")"
+        [ -n "$chosen" ] && ENV="$chosen"
+    fi
+    if [ -z "$ENV" ] && [ $n -eq 0 ] && [ "$FORCE_CHOOSE" != 1 ]; then
+        while IFS= read -r d; do     # a "qcodes" env without the package? offer to install
+            if [ -n "$d" ] && [ "$(basename "$d")" = "$PREFERRED_ENV" ] && has_python "$d"; then
+                if offer_install "$d"; then ENV="$d"; fi
+                break
+            fi
+        done <<CANDS
+$CANDIDATES
+CANDS
+        if [ -z "$ENV" ]; then
+            alert "這台 Mac 找不到安裝了 $PKG_LABEL 的 Python 環境。$NL${NL}下一步請選擇你的 conda 環境資料夾（例如 ~/miniconda3/envs/qcodes），會詢問是否幫你安裝 $PKG_LABEL。"
+        fi
+    fi
+    if [ -z "$ENV" ]; then
+        ask_for_folder || return 1
+    fi
+    write_setting PythonEnv "$ENV"
+    log "using environment $ENV"
+    return 0
+}
+
+# A link to the env's python inside this .app: macOS then treats the Python process as
+# this app (its own Dock icon and name, and "Keep in Dock" pins the app, not Python).
+link_python() {
+    local env="$1" real link="$MACOS_DIR/python-env"
+    real="$env/bin/python"
+    if [ -f "$env/pyvenv.cfg" ]; then echo "$real"; return; fi   # venvs need their own path
+    if [ "$(readlink "$link" 2>/dev/null)" != "$real" ]; then
+        rm -f "$link" 2>/dev/null
+        ln -s "$real" "$link" 2>/dev/null
+    fi
+    if [ -x "$link" ]; then echo "$link"; else echo "$real"; fi
+}
+
+# ------------------------------------------------------------------ main
+FORCE_CHOOSE=0
+MODE=run
+DEBUG=0
+ARGS=()
+for a in "$@"; do
+    case "$a" in
+        -psn_*) ;;                                  # added by old macOS versions
+        --choose-env) FORCE_CHOOSE=1; MODE=choose ;;
+        --settings) MODE=settings ;;
+        --debug) DEBUG=1 ;;
+        *) ARGS+=("$a") ;;
+    esac
+done
+
+pick_env || exit 1
+
+if [ "$MODE" = choose ]; then
+    alert "已設定使用：$NL$ENV$NL${NL}之後在這台 Mac 開啟 $APP_NAME 都會使用這個環境。"
+    exit 0
+fi
+
+export PATH="$ENV/bin:$ENV/condabin:$PATH"
+export CONDA_PREFIX="$ENV"
+export CONDA_DEFAULT_ENV="$(basename "$ENV")"
+export "${ENV_PREFIX}_EXE=$SELF"
+export "${ENV_PREFIX}_DATA_DIR=$DATA_DIR"
+export "${ENV_PREFIX}_VERSION=$VERSION"
+[ "$DEBUG" = 1 ] && export "${ENV_PREFIX}_DEBUG=1"
+
+PY="$(link_python "$ENV")"
+LAUNCH=("$RESOURCES/$LAUNCHER_PY")
+if [ "$MODE" = settings ]; then
+    LAUNCH+=("$SETTINGS_FLAG")
+else
+    for a in "${ARGS[@]}"; do
+        case "$a" in
+            --*) LAUNCH+=("$a") ;;
+            *) LAUNCH+=("$FILE_FLAG" "$a") ;;
+        esac
+    done
+fi
+log "launch: $PY ${LAUNCH[*]}"
+exec "$PY" "${LAUNCH[@]}"

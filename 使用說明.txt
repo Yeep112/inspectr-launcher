@@ -1,0 +1,66 @@
+﻿Inspectr v1.5.0 — plottr-inspectr 桌面啟動器（非官方）
+=====================================================
+https://github.com/Yeep112/inspectr-launcher
+
+【需求】
+- Windows 10 / 11，或 macOS 10.13 以上
+- 一個 Python 或 conda 環境（例如 qcodes 環境）
+  還沒有 plottr 也沒關係：選好環境後，Inspectr 會詢問並幫你安裝。
+
+【安裝（Windows）】
+1. 解壓縮，把 Inspectr 資料夾放到固定位置（例如 D:\Tools\Inspectr），之後不要移動。
+2. 雙擊 Inspectr.exe。
+   - 第一次會被 Windows SmartScreen 擋：按「其他資訊」→「仍要執行」。
+   - 問「要安裝到開始功能表、桌面與傳送到嗎？」→ 按「是」。
+3. Inspectr 會自動在這台電腦找有 plottr 的環境：
+   - 只找到一個，或有一個叫 qcodes：直接使用
+   - 找到好幾個：逐一詢問要用哪一個
+   - 找不到：讓你選環境資料夾（例如 E:\Anaconda\envs\qcodes）
+   - 選的環境沒有 plottr：詢問後一鍵安裝
+   選好後存在這台電腦，下次直接開。
+
+【使用】
+- 開始功能表 / 桌面 / 工作列 點 Inspectr 開啟。
+- 帶 .db 開啟：把 .db 拖到 Inspectr 圖示上，或 .db 右鍵 → 傳送到 → Inspectr。
+- 釘選：開始功能表搜尋 Inspectr → 右鍵 → 釘選到工作列。
+
+【設定】（開始功能表「Inspectr 設定」）
+- Python / conda 環境：顯示目前環境，可「更換環境」（也可以按住 Shift 再開 Inspectr）
+- 套件：顯示 plottr / qcodes / pyvisa 是否已安裝，可「安裝缺少的套件」
+- 更新：自動下載並安裝（預設）／有新版時先詢問／不自動檢查；「立即檢查更新」
+- 檔案關聯：勾選「雙擊 .db 用 Inspectr 開啟」後，Windows 規定要你確認一次：
+    在任一 .db 檔按右鍵 →「開啟檔案」→「選擇其他應用程式」→ 選 Inspectr → 按「一律」
+
+【自動更新】
+- 每天最多檢查一次 GitHub 上的最新版本；更新完成後「下次開啟」生效。
+- 只會從 github.com 下載；更新失敗會自動還原成原本的版本。
+
+【出問題時】
+- 會跳出視窗說明原因；缺少套件時會問你要不要直接安裝。
+- 完整錯誤：%LOCALAPPDATA%\Inspectr\inspectr_error.log
+  （在檔案總管網址列貼上這個路徑即可打開）
+- 雙擊 Inspectr_debug.bat，可用黑色視窗看即時訊息。
+
+【移除】
+- 設定 → 應用程式 → 已安裝的應用程式 → Inspectr → 解除安裝，再刪掉資料夾。
+
+【Mac 版】（Inspectr-macos.zip）
+1. 解壓縮，把「Inspectr.app」拖到「應用程式」資料夾。
+2. 第一次打開會被擋（沒有 Apple 公證）：
+   - 在 Inspectr.app 按右鍵 →「打開」→「打開」；或
+   - macOS 15 以上：打開一次被擋後，到「系統設定 → 隱私權與安全性」最下方按「強制打開」。
+   - 若出現「已損毀，無法打開」：打開「終端機」輸入
+       xattr -dr com.apple.quarantine /Applications/Inspectr.app
+3. 自動在這台 Mac 找有 plottr 的 conda 環境（有叫 qcodes 的優先）；
+   找不到時讓你選環境資料夾（例如 ~/miniconda3/envs/qcodes），沒有 plottr 會詢問並幫你安裝。
+4. 固定在 Dock：打開後在 Dock 的 Inspectr 圖示按右鍵 →「選項」→「保留在 Dock 中」。
+5. 設定 / 檢查更新：在 Inspectr 視窗上方選單列的「Inspectr」選單。
+6. 開啟 .db：在 Inspectr 視窗用 File → Open。
+7. 紀錄檔：~/Library/Application Support/Inspectr/
+8. 移除：把 Inspectr.app 丟到垃圾桶（設定在 ~/Library/Application Support/Inspectr）。
+
+【授權】
+- Inspectr：MIT License（見 LICENSE）
+- 本程式不包含 plottr，只啟動你電腦上已安裝的 plottr。
+  plottr：MIT License © Wolfgang Pfaff and contributors
+  https://github.com/toolsforexperiments/plottr

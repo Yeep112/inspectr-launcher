@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.4.0
+"""Inspectr launcher v1.5.0  (Windows + macOS)
 
-Started by Inspectr.exe (pythonw.exe, no console). Runs plottr-inspectr and:
+Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
+Runs plottr-inspectr and:
   * shows the Inspectr icon / name in the taskbar (pinning pins Inspectr.exe)
   * offers to pip-install missing packages (plottr, pyvisa, ...) with one click
   * reports errors while running (e.g. a .db that cannot be opened)
   * checks GitHub for a new release and updates itself (auto / ask / off)
   * settings window: environment, packages, updates, .db file association
 
-Log: %LOCALAPPDATA%\\Inspectr\\inspectr_error.log
+Log: %LOCALAPPDATA%\\Inspectr\\inspectr_error.log  (macOS: ~/Library/Application Support/Inspectr)
 Unofficial launcher, not affiliated with plottr.
 https://github.com/Yeep112/inspectr-launcher  (MIT License)
 """
@@ -31,14 +32,20 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 APP_ID = "Yeep.Inspectr"            # same as Inspectr.exe / Start-menu shortcut
 DB_PROGID = "Yeep.Inspectr.db"      # file association
+IS_WINDOWS = os.name == "nt"
+IS_MAC = sys.platform == "darwin"
+PLATFORM_TAG = "macos" if IS_MAC else "windows"     # release asset: Inspectr-<tag>.zip
+APP_TITLE = "Inspectr"
+LAUNCHER_FILE = "inspectr_launcher.py"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, "inspectr.ico")
+# Windows: Inspectr.exe next to this file; macOS: Inspectr.app/Contents/MacOS/Inspectr
 EXE = os.environ.get("INSPECTR_EXE") or os.path.join(HERE, "Inspectr.exe")
 DEBUG = bool(os.environ.get("INSPECTR_DEBUG"))
 LOG_NAME = "inspectr_error.log"
@@ -62,9 +69,11 @@ _popups_shown = 0
 
 # ================================================================ basics
 def data_dir():
-    for path in (os.environ.get("INSPECTR_DATA_DIR"),
-                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Inspectr"),
-                 HERE, os.environ.get("TEMP")):
+    if IS_MAC:
+        default = os.path.expanduser("~/Library/Application Support/Inspectr")
+    else:
+        default = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Inspectr")
+    for path in (os.environ.get("INSPECTR_DATA_DIR"), default, HERE, tempfile.gettempdir()):
         if not path:
             continue
         try:
@@ -81,7 +90,11 @@ SETTINGS_PATH = os.path.join(DATA_DIR, "settings.ini")
 
 
 def console_python():
-    """python.exe of this environment (we usually run as pythonw.exe)."""
+    """python(.exe) of this environment (Windows: we usually run as pythonw.exe;
+    macOS: we run through a link inside the .app, so name the real one)."""
+    if IS_MAC:
+        candidate = os.path.join(sys.prefix, "bin", "python")
+        return candidate if os.path.exists(candidate) else sys.executable
     exe = sys.executable
     if os.path.basename(exe).lower() == "pythonw.exe":
         candidate = os.path.join(os.path.dirname(exe), "python.exe")
@@ -90,16 +103,52 @@ def console_python():
     return exe
 
 
-# Windows message boxes (work without Qt; return IDYES=6, IDNO=7, IDCANCEL=2)
+# Native message boxes without Qt (Windows: MessageBoxW, macOS: osascript)
+# return IDYES=6, IDNO=7, IDCANCEL=2 like Windows
 MB_ERROR, MB_QUESTION, MB_INFO = 0x10, 0x20, 0x40
 MB_YESNO, MB_YESNOCANCEL = 0x04, 0x03
 IDYES, IDNO, IDCANCEL = 6, 7, 2
 
 
+def mac_dialog(text, buttons, default, cancel=None, icon="note"):
+    """AppleScript dialog; returns the clicked button text, or None if cancelled.
+    The text is passed as an argument, so it never needs escaping."""
+    names = ", ".join(f'"{b}"' for b in buttons)
+    line = (f'display dialog (item 1 of argv) with title "{APP_TITLE}" buttons {{{names}}} '
+            f'default button "{default}"')
+    if cancel:
+        line += f' cancel button "{cancel}"'
+    line += f" with icon {icon}"
+    args = ["/usr/bin/osascript", "-e", "on run argv", "-e", "activate", "-e", line,
+            "-e", "return button returned of result", "-e", "end run", text]
+    try:
+        result = subprocess.run(args, capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def mac_notify(text):
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", "on run argv", "-e",
+                        f'display notification (item 1 of argv) with title "{APP_TITLE}"',
+                        "-e", "end run", text], capture_output=True)
+    except OSError:
+        pass
+
+
 def message_box(text, flags):
+    if IS_MAC:
+        if flags & MB_YESNOCANCEL == MB_YESNOCANCEL:
+            answer = mac_dialog(text, ["取消", "否", "是"], "是", cancel="取消")
+            return {"是": IDYES, "否": IDNO}.get(answer, IDCANCEL)
+        if flags & MB_YESNO:
+            return IDYES if mac_dialog(text, ["否", "是"], "是") == "是" else IDNO
+        mac_dialog(text, ["好"], "好", icon="stop" if flags & MB_ERROR else "note")
+        return None
     try:
         import ctypes
-        return ctypes.windll.user32.MessageBoxW(None, text, "Inspectr",
+        return ctypes.windll.user32.MessageBoxW(None, text, APP_TITLE,
                                                 flags | 0x10000 | 0x40000)  # foreground, topmost
     except Exception:
         return None
@@ -122,18 +171,31 @@ def ask_yes_no_cancel(text):
 
 
 # ================================================================ settings
-# settings.ini is shared with Inspectr.exe (Win32 profile API, UTF-16 LE + BOM)
-def _read_config():
+# settings.ini is shared with Inspectr.exe (Windows: Win32 profile API, UTF-16 LE + BOM)
+# and with the Inspectr.app launcher script (macOS: UTF-8). key=value without spaces.
+def _new_config():
     config = configparser.ConfigParser(interpolation=None)
     config.optionxform = str
-    for encoding in ("utf-16", "utf-8-sig", "mbcs"):
-        try:
-            with open(SETTINGS_PATH, encoding=encoding) as f:
-                config.read_file(f)
-            break
-        except (OSError, UnicodeError, LookupError, configparser.Error):
-            config = configparser.ConfigParser(interpolation=None)
-            config.optionxform = str
+    return config
+
+
+def _read_config():
+    config = _new_config()
+    try:
+        with open(SETTINGS_PATH, "rb") as f:
+            raw = f.read()
+    except OSError:
+        raw = b""
+    if raw:
+        encodings = ["utf-16"] if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig"]
+        if IS_WINDOWS:
+            encodings.append("mbcs")
+        for encoding in encodings:
+            try:
+                config.read_string(raw.decode(encoding))
+                break
+            except (UnicodeError, LookupError, configparser.Error):
+                config = _new_config()
     if not config.has_section("Inspectr"):
         config.add_section("Inspectr")
     return config
@@ -147,8 +209,8 @@ def write_setting(key, value):
     config = _read_config()
     config["Inspectr"][key] = str(value)
     try:
-        with open(SETTINGS_PATH, "w", encoding="utf-16") as f:
-            config.write(f)
+        with open(SETTINGS_PATH, "w", encoding="utf-16" if IS_WINDOWS else "utf-8") as f:
+            config.write(f, space_around_delimiters=False)
     except OSError:
         pass
 
@@ -208,13 +270,29 @@ def package_status():
     return [(name, module_available(name), package_version(name)) for name in CHECKED_PACKAGES]
 
 
+PIP_LOG_PATH = os.path.join(DATA_DIR, "pip_install.log")
+
+
 def pip_install(packages):
-    """pip install in a visible console window (progress + errors); waits."""
+    """Windows: pip in a visible console window (progress + errors).
+    macOS: pip in the background with a notification; output goes to pip_install.log."""
     python = console_python()
-    inner = (f'"{python}" -m pip install {" ".join(packages)} || '
-             f'(echo. & echo Install failed - see the messages above. & pause)')
     try:
-        subprocess.run(f'cmd.exe /c "{inner}"', creationflags=0x10)  # CREATE_NEW_CONSOLE
+        if IS_WINDOWS:
+            inner = (f'"{python}" -m pip install {" ".join(packages)} || '
+                     f'(echo. & echo Install failed - see the messages above. & pause)')
+            subprocess.run(f'cmd.exe /c "{inner}"', creationflags=0x10)  # CREATE_NEW_CONSOLE
+        else:
+            if IS_MAC:
+                mac_notify(f"正在安裝 {', '.join(packages)}，完成後會通知你（約 1～3 分鐘）")
+            with open(PIP_LOG_PATH, "a", encoding="utf-8") as log:
+                log.write(f"\n===== {datetime.datetime.now():%Y-%m-%d %H:%M:%S}  pip install "
+                          f"{' '.join(packages)} =====\n")
+                log.flush()
+                result = subprocess.run([python, "-m", "pip", "install", *packages],
+                                        stdout=log, stderr=subprocess.STDOUT)
+            if result.returncode != 0:
+                show_message(f"安裝失敗，詳細訊息在：\n{PIP_LOG_PATH}")
     except OSError as exc:
         log_text("pip install failed to start", repr(exc))
         return False
@@ -222,8 +300,23 @@ def pip_install(packages):
     return True
 
 
+def app_bundle_path():
+    """macOS: path of Inspectr.app (None when not running from an app bundle)."""
+    marker = ".app" + os.sep + "Contents" + os.sep
+    for path in (EXE, os.path.abspath(__file__)):
+        path = os.path.abspath(path)
+        index = path.find(marker)
+        if index >= 0:
+            return path[:index + 4]
+    return None
+
+
 def relaunch():
     """Start this launcher again with the same arguments (after installing packages)."""
+    bundle = app_bundle_path() if IS_MAC else None
+    if bundle:
+        subprocess.Popen(["/usr/bin/open", "-n", bundle, "--args", *sys.argv[1:]])
+        return
     args = [sys.executable, os.path.abspath(__file__)] + sys.argv[1:]
     subprocess.Popen(args, cwd=HERE)
 
@@ -335,9 +428,10 @@ def fetch_latest_release(timeout=8):
     with urllib.request.urlopen(request, timeout=timeout) as response:
         data = json.load(response)
     assets = data.get("assets") or []
-    asset = next((a for a in assets if a.get("name") == "Inspectr-windows.zip"), None) or next(
+    wanted = f"Inspectr-{PLATFORM_TAG}.zip"
+    asset = next((a for a in assets if a.get("name") == wanted), None) or next(
         (a for a in assets if (a.get("name") or "").lower().endswith(".zip")
-         and "windows" in (a.get("name") or "").lower()), None)
+         and PLATFORM_TAG in (a.get("name") or "").lower()), None)
     tag = data.get("tag_name") or ""
     return {"tag": tag, "version": parse_version(tag), "notes": (data.get("body") or "").strip(),
             "url": asset.get("browser_download_url") if asset else None,
@@ -360,11 +454,63 @@ def download(url, destination):
             f.write(chunk)
 
 
+def apply_update_mac(zip_path, bundle=None):
+    """macOS: replace the whole Inspectr.app with the one in the release zip.
+    A running app bundle can be renamed; the old one is removed afterwards
+    (the running process keeps its open files). Failure restores the old app."""
+    bundle = bundle or app_bundle_path()
+    if not bundle:
+        raise ValueError("找不到 Inspectr.app 的位置，請手動下載更新")
+    staging = tempfile.mkdtemp(prefix="inspectr_update_")
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            names = archive.namelist()
+            top = next((n.split("/")[0] for n in names if n.split("/")[0].endswith(".app")), None)
+            if not top:
+                raise ValueError("更新檔裡沒有 .app")
+            if f"{top}/Contents/Resources/{LAUNCHER_FILE}" not in names:
+                raise ValueError(f"更新檔裡沒有 {LAUNCHER_FILE}")
+            for info in archive.infolist():
+                parts = info.filename.split("/")
+                if parts[0] != top or ".." in parts or info.filename.startswith("/"):
+                    continue
+                destination = os.path.join(staging, *parts)
+                if info.filename.endswith("/"):
+                    os.makedirs(destination, exist_ok=True)
+                    continue
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:     # skip symlinks
+                    continue
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                with archive.open(info) as src, open(destination, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                mode = (info.external_attr >> 16) & 0o777
+                if mode:
+                    os.chmod(destination, mode)
+        new_app = os.path.join(staging, top)
+        macos_dir = os.path.join(new_app, "Contents", "MacOS")
+        for name in os.listdir(macos_dir):
+            os.chmod(os.path.join(macos_dir, name), 0o755)
+        backup = f"{bundle}.{int(time.time())}.old"
+        os.replace(bundle, backup)
+        try:
+            shutil.move(new_app, bundle)
+        except Exception:
+            shutil.rmtree(bundle, ignore_errors=True)
+            os.replace(backup, bundle)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return [os.path.basename(bundle)]
+
+
 def apply_update(zip_path, target_dir=None):
     """Replace the program files with the ones in the release zip.
     Running files cannot be overwritten on Windows but can be renamed, so each
     old file is renamed to *.old (Inspectr.exe deletes those on the next start).
     Any failure rolls everything back."""
+    if IS_MAC and target_dir is None:
+        return apply_update_mac(zip_path)
     target_dir = target_dir or HERE
     staging = tempfile.mkdtemp(prefix="inspectr_update_")
     replaced = []
@@ -417,13 +563,20 @@ def short_notes(notes, limit=600):
 
 def open_page(url):
     try:
-        os.startfile(url)
+        if IS_WINDOWS:
+            os.startfile(url)
+        elif IS_MAC:
+            subprocess.Popen(["/usr/bin/open", url])
+        else:
+            import webbrowser
+            webbrowser.open(url)
     except Exception:
         pass
 
 
 def do_update(info):
-    zip_path = os.path.join(tempfile.gettempdir(), f"Inspectr-{info['tag'] or 'update'}.zip")
+    zip_path = os.path.join(tempfile.gettempdir(),
+                            f"Inspectr-{info['tag'] or 'update'}-{PLATFORM_TAG}.zip")
     try:
         download(info["url"], zip_path)
         apply_update(zip_path)
@@ -469,6 +622,16 @@ def handle_release(info, interactive, mode):
         write_setting("SkipVersion", tag)
         return "skipped"
     return "later"
+
+
+def check_updates_interactive(mode=None):
+    try:
+        info = fetch_latest_release()
+    except Exception as exc:
+        show_message(f"無法連線到 GitHub 檢查更新：\n{exc}")
+        return
+    write_setting("LastUpdateCheck", datetime.date.today().isoformat())
+    handle_release(info, interactive=True, mode=mode or read_settings().get("UpdateMode", "auto"))
 
 
 def background_update_check(delay=3.0):
@@ -663,19 +826,20 @@ def run_settings_dialog():
         write_setting("UpdateMode", UPDATE_MODES[index][0])
 
     def check_now():
-        try:
-            info = fetch_latest_release()
-        except Exception as exc:
-            show_message(f"無法連線到 GitHub 檢查更新：\n{exc}")
-            return
-        write_setting("LastUpdateCheck", datetime.date.today().isoformat())
-        handle_release(info, interactive=True, mode=UPDATE_MODES[mode_combo.currentIndex()][0])
+        check_updates_interactive(UPDATE_MODES[mode_combo.currentIndex()][0])
 
     mode_combo.currentIndexChanged.connect(mode_changed)
     check_button.clicked.connect(check_now)
 
-    # --- file association
-    assoc_layout = group("檔案關聯")
+    # --- file association (Windows) / Dock hint (macOS)
+    if not IS_WINDOWS:
+        dock_layout = group("Dock")
+        dock_label = QtWidgets.QLabel("固定在 Dock：在 Dock 的 Inspectr 圖示按右鍵 →「選項」→「保留在 Dock 中」。\n"
+                                      "開啟 .db：在 Inspectr 視窗用 File → Open。")
+        dock_label.setWordWrap(True)
+        dock_layout.addWidget(dock_label)
+
+    assoc_layout = group("檔案關聯") if IS_WINDOWS else QtWidgets.QVBoxLayout()
     assoc_check = QtWidgets.QCheckBox("在檔案總管雙擊 .db 檔時，用 Inspectr 開啟")
     assoc_label = QtWidgets.QLabel()
     assoc_label.setWordWrap(True)
@@ -717,7 +881,8 @@ def run_settings_dialog():
 
     refresh_env()
     refresh_packages()
-    refresh_assoc()
+    if IS_WINDOWS:
+        refresh_assoc()
     run = getattr(dialog, "exec", None) or getattr(dialog, "exec_")
     run()
 
@@ -793,15 +958,20 @@ def use_inspectr_identity():
             def __init__(self):
                 super().__init__()
                 self.done = set()
+                self.menus = set()
 
             def eventFilter(self, obj, event):
                 try:
                     if (event.type() == show_event and isinstance(obj, QtWidgets.QWidget)
                             and obj.isWindow()):
-                        hwnd = int(obj.winId())
-                        if hwnd not in self.done:
-                            self.done.add(hwnd)
-                            tag_window(hwnd)
+                        if isinstance(obj, QtWidgets.QMainWindow) and id(obj) not in self.menus:
+                            self.menus.add(id(obj))
+                            add_inspectr_menu(obj)
+                        if IS_WINDOWS:
+                            hwnd = int(obj.winId())
+                            if hwnd not in self.done:
+                                self.done.add(hwnd)
+                                tag_window(hwnd)
                 except Exception:
                     pass
                 return False
@@ -821,6 +991,20 @@ def use_inspectr_identity():
         QtWidgets.QApplication = InspectrApplication
     except Exception:
         pass
+
+
+def add_inspectr_menu(window):
+    """An "Inspectr" menu in plottr's windows: settings, update check, about.
+    (On macOS this is how the settings are reached; there is no Start menu.)"""
+    try:
+        menu = window.menuBar().addMenu("Inspectr")
+        menu.addAction("設定…").triggered.connect(lambda *_: run_settings_dialog())
+        menu.addAction("檢查更新").triggered.connect(lambda *_: check_updates_interactive())
+        menu.addAction(f"關於 Inspectr v{VERSION}").triggered.connect(lambda *_: show_info(
+            f"Inspectr v{VERSION}\nplottr-inspectr 的桌面啟動器（非官方）\n"
+            f"https://github.com/{REPO}\n\n錯誤紀錄：\n{LOG_PATH}"))
+    except Exception as exc:
+        log_text("could not add Inspectr menu", repr(exc))
 
 
 # ================================================================ main

@@ -1,6 +1,6 @@
-# Inspectr — desktop launcher for plottr-inspectr
+# Inspectr — desktop launcher for plottr-inspectr (Windows + macOS)
 
-A small Windows launcher that turns [plottr](https://github.com/toolsforexperiments/plottr)'s
+A small Windows and macOS launcher that turns [plottr](https://github.com/toolsforexperiments/plottr)'s
 `plottr-inspectr` (QCoDeS dataset inspector) into a normal desktop app:
 double-click to open, its own icon in the Start menu and taskbar, drag & drop `.db` files.
 
@@ -27,10 +27,10 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
 
 ## Requirements
 
-- Windows 10 / 11 (64-bit)
+- Windows 10 / 11 (64-bit), or macOS 10.13 or newer (Intel or Apple silicon)
 - A Python or conda environment with plottr installed (`pip install plottr`)
 
-## Install
+## Install (Windows)
 
 1. Download `Inspectr-windows.zip` from [Releases](../../releases) and unzip it
    to a permanent folder (e.g. `D:\Tools\Inspectr`).
@@ -64,10 +64,25 @@ install automatically (takes effect the next time Inspectr starts). Change it in
 accepted, the release zip must contain `Inspectr.exe` and `inspectr_launcher.py`, and a failed
 update is rolled back.
 
-**Publishing an update:** bump `APP_VERSION` in `src/inspectr.c`, the version in `src/inspectr.rc`
+**Publishing an update:** bump the version in `macos/Info.plist`, `APP_VERSION` in `src/inspectr.c`, the version in `src/inspectr.rc`
 and `VERSION` in `inspectr_launcher.py`, commit, then create a GitHub release with a higher tag
 (e.g. `v1.4.1`). GitHub Actions builds and attaches `Inspectr-windows.zip`, which every
 installed Inspectr picks up.
+
+## macOS
+
+1. Download `Inspectr-macos.zip` from [Releases](../../releases), unzip, and drag **Inspectr.app** to *Applications*.
+2. The app is not notarized by Apple, so the first start is blocked: right-click → *Open* → *Open*
+   (macOS 15+: try once, then *System Settings → Privacy & Security → Open Anyway*).
+   If macOS says the app is "damaged": `xattr -dr com.apple.quarantine /Applications/Inspectr.app`
+3. Inspectr finds a conda environment with plottr (prefers one named `qcodes`) or asks you to pick one,
+   and offers to install plottr if it is missing.
+4. **Keep in Dock:** right-click the Inspectr icon in the Dock → *Options* → *Keep in Dock*.
+   The Dock shows Inspectr's own icon (the Python process runs through a link inside the app bundle).
+5. Settings and update check: the **Inspectr** menu in plottr's menu bar. Open databases with *File → Open*.
+6. Logs: `~/Library/Application Support/Inspectr/`
+
+The `.app` is built from `macos/` with `python macos/make_app.py` (GitHub Actions does it for every release).
 
 ## Build from source
 
@@ -109,3 +124,8 @@ plottr-inspectr 的 Windows 桌面啟動器（**非官方**，不包含 plottr�
 - 雙擊 .db 開啟：在設定勾選後，依提示在 Windows 確認一次（右鍵 .db →「開啟檔案」→「選擇其他應用程式」→ Inspectr →「一律」）。
 - 錯誤紀錄：`%LOCALAPPDATA%\Inspectr\inspectr_error.log`；即時訊息：`Inspectr_debug.bat`。
 - 移除：設定 → 應用程式 → Inspectr → 解除安裝。
+
+**Mac**
+- 下載 `Inspectr-macos.zip`，解壓縮後把 Inspectr.app 拖到「應用程式」。第一次打開：右鍵 →「打開」（macOS 15 以上到「系統設定 → 隱私權與安全性」按「強制打開」）。
+- 固定在 Dock：Dock 圖示按右鍵 →「選項」→「保留在 Dock 中」。
+- 設定與檢查更新：plottr 視窗選單列的「Inspectr」選單。
