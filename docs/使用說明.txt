@@ -1,4 +1,4 @@
-﻿Inspectr v1.5.1 — plottr-inspectr 桌面啟動器（非官方）
+﻿Inspectr v1.5.2 — plottr-inspectr 桌面啟動器（非官方）
 =====================================================
 https://github.com/Yeep112/inspectr-launcher
 

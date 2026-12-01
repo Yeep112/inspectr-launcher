@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.5.1  (Windows + macOS)
+"""Inspectr launcher v1.5.2  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -461,9 +461,18 @@ def vc_runtime_version():
     return None
 
 
-def conda_packages():
-    """[(conda package name, set of files)] of this environment, [] if not conda."""
-    folder = os.path.join(sys.prefix, "conda-meta")
+# DLL name (without extension, lower case, trailing -<n> removed) -> conda package
+CONDA_DLL_PACKAGES = {
+    "raqm": "libraqm", "freetype": "freetype", "libpng16": "libpng", "zlib": "zlib",
+    "qhull_r": "qhull", "fribidi": "fribidi", "harfbuzz": "harfbuzz", "libexpat": "expat",
+    "libbrotlidec": "libbrotlidec", "libbrotlicommon": "libbrotlicommon", "lcms2": "lcms2",
+    "libjpeg": "libjpeg-turbo", "tiff": "libtiff", "libwebp": "libwebp", "openjp2": "openjpeg",
+}
+
+
+def conda_packages(prefix=None):
+    """[(name, channel, set of files)] of a conda environment, [] if not conda."""
+    folder = os.path.join(prefix or sys.prefix, "conda-meta")
     result = []
     try:
         names = [n for n in os.listdir(folder) if n.endswith(".json")]
@@ -474,22 +483,103 @@ def conda_packages():
             with open(os.path.join(folder, name), encoding="utf-8") as f:
                 meta = json.load(f)
             files = {p.replace("\\", "/").lower() for p in meta.get("files") or []}
-            result.append((meta.get("name") or name.rsplit("-", 2)[0], files))
+            result.append((meta.get("name") or name.rsplit("-", 2)[0],
+                           meta.get("channel") or "", files))
         except Exception:
             pass
     return result
 
 
-def find_conda():
-    candidates = [os.environ.get("CONDA_EXE") or ""]
-    roots = [sys.prefix]
+def channel_name(channel):
+    """'https://conda.anaconda.org/conda-forge/win-64' -> 'conda-forge'; defaults -> ''."""
+    channel = (channel or "").rstrip("/")
+    for suffix in ("/win-64", "/noarch", "/win-32", "/osx-64", "/osx-arm64", "/linux-64"):
+        if channel.endswith(suffix):
+            channel = channel[:-len(suffix)]
+    if not channel or "pkgs/main" in channel or "pkgs/r" in channel or "repo.anaconda" in channel:
+        return ""
+    return channel.rsplit("/", 1)[-1] if "conda.anaconda.org" in channel else channel
+
+
+def conda_roots():
+    """Folders that may be a conda installation (base environment)."""
+    roots = []
     parent = os.path.dirname(os.path.abspath(sys.prefix))
     if os.path.basename(parent).lower() == "envs":
         roots.append(os.path.dirname(parent))
+    roots.append(sys.prefix)
+    # the conda that created this environment (conda-meta\history: "# cmd: ...conda-script.py")
+    try:
+        with open(os.path.join(sys.prefix, "conda-meta", "history"), encoding="utf-8",
+                  errors="replace") as f:
+            for line in f:
+                match = re.match(r"#\s*cmd:\s*\"?(.+?)[\\/](?:Scripts|condabin|bin)[\\/]"
+                                 r"(?:conda|mamba)", line, re.I)
+                if match:
+                    roots.append(match.group(1))
+    except OSError:
+        pass
+    home = os.path.expanduser("~")
+    try:
+        with open(os.path.join(home, ".conda", "environments.txt"), encoding="utf-8",
+                  errors="replace") as f:
+            roots += [line.strip() for line in f if line.strip()]
+    except OSError:
+        pass
+    for base in (home, os.environ.get("LOCALAPPDATA", ""), os.environ.get("ProgramData", ""),
+                 "C:\\", "D:\\", "E:\\"):
+        for name in ("anaconda3", "miniconda3", "miniforge3", "mambaforge", "Anaconda", "Anaconda3"):
+            if base:
+                roots.append(os.path.join(base, name))
+    seen, result = set(), []
     for root in roots:
+        key = os.path.normcase(os.path.abspath(root))
+        if key not in seen and os.path.isdir(root):
+            seen.add(key)
+            result.append(root)
+    return result
+
+
+def find_conda():
+    candidates = [os.environ.get("CONDA_EXE") or "", shutil.which("conda") or ""]
+    for root in conda_roots():
         candidates += [os.path.join(root, "Scripts", "conda.exe"),
                        os.path.join(root, "condabin", "conda.bat")]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
+
+
+def conda_providers(dll_names, conda_exe):
+    """conda packages that contain the given DLLs (searched in the conda package caches,
+    then a table of common ones)."""
+    wanted = {n.lower() for n in dll_names}
+    found = {}
+    caches = [p for p in os.environ.get("CONDA_PKGS_DIRS", "").split(os.pathsep) if p]
+    if conda_exe:
+        caches.append(os.path.join(os.path.dirname(os.path.dirname(conda_exe)), "pkgs"))
+    caches += [os.path.join(os.path.expanduser("~"), ".conda", "pkgs"),
+               os.path.join(os.environ.get("LOCALAPPDATA", ""), "conda", "conda", "pkgs")]
+    caches += [os.path.join(r, "pkgs") for r in conda_roots()]
+    for cache in dict.fromkeys(caches):
+        try:
+            folders = os.listdir(cache)
+        except OSError:
+            continue
+        for folder in folders:
+            files_list = os.path.join(cache, folder, "info", "files")
+            try:
+                with open(files_list, encoding="utf-8", errors="replace") as f:
+                    hits = {line.strip().replace("\\", "/").rsplit("/", 1)[-1].lower() for line in f} & wanted
+            except OSError:
+                continue
+            for hit in hits:
+                found.setdefault(hit, folder.rsplit("-", 2)[0])
+        if len(found) == len(wanted):
+            break
+    for name in wanted - set(found):
+        stem = re.sub(r"-\d+$", "", os.path.splitext(name)[0])
+        if stem in CONDA_DLL_PACKAGES:
+            found[name] = CONDA_DLL_PACKAGES[stem]
+    return sorted(set(found.values()))
 
 
 def pip_names_for(module):
@@ -501,6 +591,22 @@ def pip_names_for(module):
     except Exception:
         pass
     return [PIP_NAMES.get(module, module)]
+
+
+def module_from_path(path):
+    """(top package, dotted module) of a file inside site-packages, e.g.
+    ...\\site-packages\\matplotlib\\ft2font.cp312-win_amd64.pyd -> ('matplotlib', 'matplotlib.ft2font')"""
+    parts = os.path.normpath(path or "").split(os.sep)
+    lower = [p.lower() for p in parts]
+    if "site-packages" not in lower:
+        return None, None
+    rest = parts[len(lower) - lower[::-1].index("site-packages"):]
+    if not rest:
+        return None, None
+    rest[-1] = rest[-1].split(".")[0]
+    if rest[-1] == "__init__":
+        rest = rest[:-1]
+    return (rest[0], ".".join(rest)) if rest else (None, None)
 
 
 def run_in_console(args, title):
@@ -530,15 +636,52 @@ def import_works(module_name):
     return result.returncode == 0
 
 
+def dll_repair_plan(top, missing_names, conda_exe):
+    """[(label, command)] to try in order."""
+    attempts = []
+    if conda_exe:
+        owners, channels = [], []
+        for name, channel, files in conda_packages():
+            if any(f.startswith(f"lib/site-packages/{top.lower()}/") for f in files):
+                owners.append(name)
+                channels.append(channel_name(channel))
+        channel_args = sum((["-c", c] for c in dict.fromkeys(c for c in channels if c)), [])
+        base = [conda_exe, "install", "-y", "-p", sys.prefix, *channel_args]
+        providers = conda_providers(missing_names, conda_exe)
+        if providers:                        # a dependency of the package is missing
+            attempts.append((f"conda: {' '.join(providers)}", base + providers))
+            if "conda-forge" not in channel_args:
+                attempts.append((f"conda-forge: {' '.join(providers)}",
+                                 base + ["-c", "conda-forge"] + providers))
+        if owners:
+            attempts.append((f"conda: {' '.join(owners)}", base + ["--force-reinstall", *owners]))
+    # pip wheels carry their own DLLs; keep the installed version so other packages still fit
+    version = package_version(top) if top else None
+    pip_names = pip_names_for(top)
+    specs = [f"{n}=={version}" if version and len(pip_names) == 1 else n for n in pip_names]
+    attempts.append((f"pip: {' '.join(specs)}",
+                     [console_python(), "-m", "pip", "install", "--force-reinstall",
+                      "--no-deps", "--no-cache-dir", *specs]))
+    return attempts
+
+
 def handle_dll_load_error(exc):
     """Diagnose the missing DLL and offer an automatic repair.
     Returns True if Inspectr was restarted after a successful repair."""
-    module_name = getattr(exc, "name", None) or ""
     pyd_path = getattr(exc, "path", None) or ""
+    top, module_name = module_from_path(pyd_path)
     if not module_name:
-        match = re.search(r"while importing (\w+)", str(exc))
-        module_name = match.group(1) if match else ""
-    top = module_name.split(".")[0] or "matplotlib"
+        module_name = getattr(exc, "name", None) or ""
+        if not module_name:
+            match = re.search(r"while importing (\w+)", str(exc))
+            module_name = match.group(1) if match else ""
+        if "." in module_name:
+            top = module_name.split(".")[0]
+        else:                          # e.g. "ft2font": find the package in the traceback
+            frames = traceback.extract_tb(exc.__traceback__)
+            top = next((t for t, _ in (module_from_path(f.filename) for f in reversed(frames))
+                        if t and t not in ("plottr",)), None) or "matplotlib"
+            module_name = f"{top}.{module_name}" if module_name and module_name != top else top
 
     missing = []
     if pyd_path and os.path.isfile(pyd_path):
@@ -546,17 +689,18 @@ def handle_dll_load_error(exc):
             missing = missing_dlls(pyd_path)
         except Exception as diag_exc:
             log_text("DLL diagnosis failed", repr(diag_exc))
+    missing_names = [m.split(" (")[0] for m in missing]
     vc_version = vc_runtime_version()
-    vc_missing = any(m.lower().startswith(VC_RUNTIME_PREFIXES) for m in missing)
+    vc_missing = any(m.lower().startswith(VC_RUNTIME_PREFIXES) for m in missing_names)
+    conda_exe = find_conda()
     log_text("DLL load diagnosis",
-             f"module : {module_name}\nfile   : {pyd_path}\nmissing: {missing or '(unknown)'}\n"
-             f"VC++ runtime x64: {vc_version or 'not installed'}\n"
-             f"conda-meta: {os.path.isdir(os.path.join(sys.prefix, 'conda-meta'))}, "
-             f"conda: {find_conda()}")
+             f"module : {module_name} (package {top})\nfile   : {pyd_path}\n"
+             f"missing: {missing or '(unknown)'}\nVC++ runtime x64: {vc_version or 'not installed'}\n"
+             f"conda-meta: {os.path.isdir(os.path.join(sys.prefix, 'conda-meta'))}, conda: {conda_exe}")
 
     detail = f"{type(exc).__name__}: {exc}\n\n環境：{sys.prefix}\n"
-    if missing:
-        detail += "找不到的 DLL：\n" + "\n".join(f"  • {m.split(' (')[0]}" for m in missing) + "\n"
+    if missing_names:
+        detail += "找不到的 DLL：\n" + "\n".join(f"  • {m}" for m in missing_names) + "\n"
 
     if vc_missing or (not vc_version and not missing):
         if ask_yes_no(f"Inspectr 啟動失敗：\n\n{detail}\n"
@@ -573,42 +717,29 @@ def handle_dll_load_error(exc):
         show_message(f"Inspectr 啟動失敗：\n\n{detail}\n自動修復後仍然失敗。\n\n完整錯誤記錄在：\n{LOG_PATH}")
         return False
 
-    # which conda packages own the module and the missing DLLs
-    owners = []
-    conda_exe = find_conda()
-    if conda_exe:
-        wanted_files = [f"lib/site-packages/{top.lower()}/"]
-        wanted_dlls = [m.split(" (")[0].lower() for m in missing]
-        for name, files in conda_packages():
-            if any(f.startswith(wanted_files[0]) for f in files) or any(
-                    f.rsplit("/", 1)[-1] in wanted_dlls for f in files):
-                owners.append(name)
-    pip_names = pip_names_for(top)
-    attempts = []
-    if conda_exe and owners:
-        attempts.append(("conda", [conda_exe, "install", "-y", "-p", sys.prefix,
-                                   "--force-reinstall", *sorted(set(owners))]))
-    attempts.append(("pip", [console_python(), "-m", "pip", "install", "--force-reinstall",
-                             "--no-deps", "--no-cache-dir", *pip_names]))
-    plan = " ".join(sorted(set(owners))) if attempts[0][0] == "conda" else " ".join(pip_names)
+    attempts = dll_repair_plan(top, missing_names, conda_exe)
+    steps = "\n".join(f"  {i}. {label}" for i, (label, _) in enumerate(attempts, 1))
     if not ask_yes_no(f"Inspectr 啟動失敗：\n\n{detail}\n"
-                      f"通常是 {top} 安裝壞了（或 conda / pip 混裝）。\n\n"
-                      f"要現在自動修復嗎？會重新安裝：{plan}\n"
-                      f"（會開一個視窗顯示進度，需要網路，約 1～3 分鐘）\n\n"
+                      f"通常是 {top} 缺少相依套件、安裝壞了，或 conda / pip 混裝。\n\n"
+                      f"要現在自動修復嗎？會依序嘗試（成功就停）：\n{steps}\n"
+                      f"（會開視窗顯示進度，需要網路，每一步約 1～3 分鐘）\n\n"
                       f"完整錯誤記錄在：\n{LOG_PATH}"):
         return False
-    for kind, command in attempts:
-        log_text(f"DLL repair ({kind})", subprocess.list2cmdline(command))
-        if run_in_console(command, f"Inspectr repair ({kind})") and import_works(module_name or top):
+    for label, command in attempts:
+        log_text(f"DLL repair ({label})", subprocess.list2cmdline(command))
+        if run_in_console(command, "Inspectr repair") and import_works(module_name):
+            log_text("DLL repair succeeded", label)
             os.environ["INSPECTR_PIP_ROUND"] = str(rounds + 1)
             relaunch()
             return True
+    conda_line = (f"   conda install -c conda-forge {' '.join(conda_providers(missing_names, None))}\n"
+                  if conda_providers(missing_names, None) else "")
     show_message(f"自動修復沒有成功。\n\n{detail}\n"
                  f"可以試試：\n"
                  f"1. 安裝 Microsoft Visual C++ 執行階段：\n   {VC_REDIST_URL}\n"
                  f"2. 在「Anaconda Prompt」輸入：\n"
-                 f"   conda activate \"{sys.prefix}\"\n"
-                 f"   pip install --force-reinstall --no-deps {' '.join(pip_names)}\n\n"
+                 f"   conda activate \"{sys.prefix}\"\n{conda_line}"
+                 f"   （或）{subprocess.list2cmdline(attempts[-1][1][1:]).replace('-m pip', 'pip', 1)}\n\n"
                  f"完整錯誤記錄在：\n{LOG_PATH}")
     return False
 

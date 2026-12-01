@@ -5,8 +5,8 @@
     <key>CFBundleName</key><string>Inspectr</string>
     <key>CFBundleDisplayName</key><string>Inspectr</string>
     <key>CFBundleIdentifier</key><string>io.github.yeep112.inspectr</string>
-    <key>CFBundleVersion</key><string>1.5.1</string>
-    <key>CFBundleShortVersionString</key><string>1.5.1</string>
+    <key>CFBundleVersion</key><string>1.5.2</string>
+    <key>CFBundleShortVersionString</key><string>1.5.2</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Inspectr</string>
     <key>CFBundleIconFile</key><string>inspectr.icns</string>
