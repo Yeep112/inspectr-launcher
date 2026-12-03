@@ -1,5 +1,5 @@
 /*
- * Inspectr.exe  v1.5.2
+ * Inspectr.exe  v1.5.3
  * Unofficial Windows desktop launcher for plottr-inspectr (QCoDeS).
  * https://github.com/Yeep112/inspectr-launcher   (MIT License)
  *
@@ -33,7 +33,7 @@
 #include <stdlib.h>
 
 #define APP_NAME      L"Inspectr"
-#define APP_VERSION   L"1.5.2"
+#define APP_VERSION   L"1.5.3"
 #define APP_ID        L"Yeep.Inspectr"
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Inspectr"
 #define SETTINGS_KEY  L"Software\\Yeep\\Inspectr"
@@ -674,9 +674,102 @@ static int install(int quiet) {
             L"• .db 檔按右鍵 → 傳送到 → Inspectr\n"
             L"• 設定（環境、套件、更新、雙擊 .db 開啟）：開始功能表「Inspectr 設定」\n"
             L"• 移除：設定 → 應用程式 → Inspectr → 解除安裝\n\n"
-            L"※ 之後若移動 Inspectr 資料夾，請再執行一次 Inspectr.exe 並按「是」安裝。",
+            L"※ 之後若移動 Inspectr 資料夾，開一次新位置的 Inspectr.exe 就會自動更新捷徑。",
             MB_ICONINFORMATION);
     return 0;
+}
+
+/* ------------------------------------------- self-repair after the folder was moved */
+/* Windows link tracking updates a shortcut's target when Inspectr.exe is moved, but not its
+   icon location: once the old folder is deleted, the taskbar / Start menu icon turns blank. */
+static int repair_link(const wchar_t *link_path) {
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    int changed = 0;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW,
+                                (void **)&link)))
+        return 0;
+    if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)) &&
+        SUCCEEDED(IPersistFile_Load(file, link_path, STGM_READWRITE))) {
+        wchar_t raw[MAX_PATH] = L"", target[MAX_PATH] = L"", icon[MAX_PATH] = L"";
+        int index = 0;
+        IShellLinkW_GetPath(link, raw, MAX_PATH, NULL, 0);
+        ExpandEnvironmentStringsW(raw, target, MAX_PATH);
+        raw[0] = 0;
+        IShellLinkW_GetIconLocation(link, raw, MAX_PATH, &index);
+        ExpandEnvironmentStringsW(raw, icon, MAX_PATH);
+        int ours = target[0] && _wcsicmp(base_name(target), base_name(g_exe)) == 0;
+        int target_is_me = _wcsicmp(target, g_exe) == 0;
+        int target_gone = target[0] && !target_is_me && !file_exists(target);
+        int icon_stale = icon[0] && _wcsicmp(icon, g_exe) != 0 &&
+                         (!file_exists(icon) || _wcsicmp(base_name(icon), base_name(g_exe)) == 0);
+        if (ours && (target_is_me || target_gone) && (target_gone || icon_stale)) {
+            IShellLinkW_SetPath(link, g_exe);
+            IShellLinkW_SetWorkingDirectory(link, g_dir);
+            IShellLinkW_SetIconLocation(link, g_exe, 0);
+            if (SUCCEEDED(IPersistFile_Save(file, link_path, TRUE))) {
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, link_path, NULL);
+                changed = 1;
+            }
+        }
+    }
+    if (file) IPersistFile_Release(file);
+    IShellLinkW_Release(link);
+    return changed;
+}
+
+static int repair_links_in(const wchar_t *folder) {      /* every *.lnk in folder */
+    wchar_t pattern[MAX_PATH], path[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    int changed = 0;
+    swprintf(pattern, MAX_PATH, L"%ls\\*.lnk", folder);
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        swprintf(path, MAX_PATH, L"%ls\\%ls", folder, fd.cFileName);
+        changed |= repair_link(path);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return changed;
+}
+
+static void repair_links(void) {
+    static const KNOWNFOLDERID *folders[] = {&FOLDERID_Programs, &FOLDERID_Desktop,
+                                             &FOLDERID_SendTo};
+    static const wchar_t *names[] = {APP_NAME L".lnk", L"Inspectr 設定.lnk"};
+    wchar_t path[MAX_PATH];
+    int changed = 0;
+    for (int f = 0; f < 3; f++) {
+        PWSTR base = NULL;
+        if (FAILED(SHGetKnownFolderPath(folders[f], 0, NULL, &base))) continue;
+        for (int n = 0; n < 2; n++) {
+            swprintf(path, MAX_PATH, L"%ls\\%ls", base, names[n]);
+            if (file_exists(path)) changed |= repair_link(path);
+        }
+        CoTaskMemFree(base);
+    }
+    PWSTR roaming = NULL;           /* pinned to the taskbar / Start menu (any shortcut name) */
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, NULL, &roaming))) {
+        swprintf(path, MAX_PATH,
+                 L"%ls\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar", roaming);
+        changed |= repair_links_in(path);
+        swprintf(path, MAX_PATH,
+                 L"%ls\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu", roaming);
+        changed |= repair_links_in(path);
+        CoTaskMemFree(roaming);
+    }
+    if (changed) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);   /* refresh icons */
+}
+
+/* installed before, but that Inspectr.exe no longer exists: the folder was moved */
+static int registered_exe_gone(void) {
+    wchar_t value[MAX_PATH];
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, UNINSTALL_KEY, L"DisplayIcon", RRF_RT_REG_SZ, NULL, value,
+                     &size) != ERROR_SUCCESS || !value[0])
+        return 0;
+    return _wcsicmp(base_name(value), base_name(g_exe)) == 0 && _wcsicmp(value, g_exe) != 0 &&
+           !file_exists(value);
 }
 
 static int uninstall(void) {
@@ -805,6 +898,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     } else {
         if (reg_matches_exe(UNINSTALL_KEY, L"DisplayIcon"))
             register_app();                     /* keep version in Apps list current */
+        else if (registered_exe_gone())
+            install(1);                         /* folder moved: shortcuts + Apps list here */
+        repair_links();                         /* taskbar pins etc. keep the old icon path */
         if (!already_asked()) {
             int answer = MessageBoxW(NULL,
                 L"要把 Inspectr 安裝到開始功能表、桌面與「傳送到」嗎？\n\n"

@@ -1,4 +1,4 @@
-﻿Inspectr v1.5.2 — plottr-inspectr 桌面啟動器（非官方）
+﻿Inspectr v1.5.3 — plottr-inspectr 桌面啟動器（非官方）
 =====================================================
 https://github.com/Yeep112/inspectr-launcher
 
@@ -45,6 +45,9 @@ https://github.com/Yeep112/inspectr-launcher
 - 完整錯誤：%LOCALAPPDATA%\Inspectr\inspectr_error.log
   （在檔案總管網址列貼上這個路徑即可打開）
 - 雙擊 Inspectr_debug.bat，可用黑色視窗看即時訊息。
+
+【移動 Inspectr 資料夾】
+- 搬到新位置後開一次 Inspectr.exe，開始功能表、桌面、工作列釘選的捷徑和圖示會自動更新。
 
 【移除】
 - 設定 → 應用程式 → 已安裝的應用程式 → Inspectr → 解除安裝，再刪掉資料夾。
