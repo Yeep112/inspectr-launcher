@@ -21,7 +21,7 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
   errors while running (e.g. a `.db` that cannot be opened) are reported too
 - Error log: `%LOCALAPPDATA%\Inspectr\inspectr_error.log`
 - **Updates itself** from this repository's latest GitHub Release (auto / ask / off)
-- **One-click install** of missing packages (plottr, pyvisa, …) into the chosen environment
+- **One-click install** of missing packages (plottr, pyvisa, the Qt binding PyQt5 that plottr needs, …)
 - **Double-click `.db` files** to open them in Inspectr (optional, in Settings)
 - Settings window: environment, packages, updates, file association
 

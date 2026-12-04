@@ -1,5 +1,5 @@
 /*
- * Inspectr.exe  v1.4.0
+ * Inspectr.exe  v1.5.1
  * Unofficial Windows desktop launcher for plottr-inspectr (QCoDeS).
  * https://github.com/Yeep112/inspectr-launcher   (MIT License)
  *
@@ -33,7 +33,7 @@
 #include <stdlib.h>
 
 #define APP_NAME      L"Inspectr"
-#define APP_VERSION   L"1.4.0"
+#define APP_VERSION   L"1.5.1"
 #define APP_ID        L"Yeep.Inspectr"
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Inspectr"
 #define SETTINGS_KEY  L"Software\\Yeep\\Inspectr"
