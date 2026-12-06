@@ -16,6 +16,10 @@ on:
       tag:
         description: "要（重新）發佈的版本標籤，例如 v1.5.4"
         required: true
+      dry_run:
+        description: "只演練：用這個分支跑完測試、檢查版本號和說明，最後一步只印出、不發佈"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -28,7 +32,7 @@ jobs:
   test:
     uses: ./.github/workflows/test.yml
     with:
-      ref: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+      ref: ${{ inputs.dry_run && github.ref_name || (github.event.release.tag_name || inputs.tag || github.ref_name) }}
 
   publish:
     needs: test
@@ -36,10 +40,11 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
+      DRY_RUN: ${{ inputs.dry_run && 'yes' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ inputs.dry_run && github.ref_name || env.TAG }}
 
       - name: The tag matches the version everywhere in the program
         run: python3 tools/versions.py --check "$TAG"
@@ -57,6 +62,11 @@ jobs:
       - name: Create (or update) the GitHub Release with the tested zips
         run: |
           ls -l dist
+          test -s "dist/Inspectr-windows.zip" && test -s "dist/Inspectr-macos.zip"
+          if [ -n "$DRY_RUN" ]; then
+            echo "演練：這裡會建立（或更新）Release $TAG，附上 dist/Inspectr-windows.zip、dist/Inspectr-macos.zip，說明是 notes.md。"
+            exit 0
+          fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "dist/Inspectr-windows.zip" "dist/Inspectr-macos.zip" --clobber
             if [ -z "$(gh release view "$TAG" --json body -q .body)" ]; then
