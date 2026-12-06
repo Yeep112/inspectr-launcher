@@ -3,6 +3,7 @@
 #                 用 Windows PowerShell 5.1 測收更新的每一種情況）
 #   test-macos：  做出 Inspectr.app、打包成 Inspectr-macos.zip，跑全部測試（包含實際換一次 app）
 # 收更新.bat 會先確認 test-windows、test-macos 都通過才發佈；發佈時（release.yml）用的也是這裡做出來、測過的 zip。
+# 從 pending 開的 Pull Request 不重跑（同一個 commit 推到 pending 時已經跑過），收更新就不用多等一次。
 name: Tests
 
 on:
@@ -22,6 +23,7 @@ permissions:
 jobs:
   test-windows:
     name: test-windows
+    if: github.event_name != 'pull_request' || github.head_ref != 'pending'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +67,7 @@ jobs:
 
   test-macos:
     name: test-macos
+    if: github.event_name != 'pull_request' || github.head_ref != 'pending'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

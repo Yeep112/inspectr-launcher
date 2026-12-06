@@ -1,6 +1,7 @@
 """收更新 (tools/receive_update.ps1) against a fake GitHub: a bare repo as "origin", one clone as the
 developer (pushes pending), one clone as your computer. The cloud tests come from a JSON file.
 Runs with Windows PowerShell 5.1 on Windows (what your computer has) and pwsh elsewhere if installed."""
+import datetime
 import json
 import os
 import shutil
@@ -83,10 +84,23 @@ class World:
                 "running": [("test-windows", "completed", "success"), ("test-macos", "in_progress", None)],
                 "none": [], "old_fail_then_pass": [("test-windows", "completed", "failure"),
                                                    ("test-windows", "completed", "success"),
-                                                   ("test-macos", "completed", "success")]}[checks]
+                                                   ("test-macos", "completed", "success")],
+                # a Pull Request opened from pending: its jobs are skipped and come after the real results
+                "pass_then_skipped": [("test-windows", "completed", "success"), ("test-macos", "completed", "success"),
+                                      ("test-windows", "completed", "skipped"), ("test-macos", "completed", "skipped")],
+                "fail_then_skipped": [("test-windows", "completed", "failure"), ("test-macos", "completed", "success"),
+                                      ("test-windows", "completed", "skipped"), ("test-macos", "completed", "skipped")],
+                # test-windows started 1 minute ago; a finished run of it took 4 minutes -> about 3 minutes left
+                "running_for_a_minute": [("test-windows", "completed", "success", 600, 360),
+                                         ("test-macos", "completed", "success", 120, 60),
+                                         ("test-windows", "in_progress", None, 60, None)]}[checks]
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda ago: None if ago is None else (now - datetime.timedelta(seconds=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
         cf = self.tmp / "checks.json"
-        cf.write_text(json.dumps({"check_runs": [{"id": i, "name": n, "status": s, "conclusion": c}
-                                                 for i, (n, s, c) in enumerate(runs, 1)]}), encoding="utf-8")
+        cf.write_text(json.dumps({"check_runs": [
+            {"id": i, "name": r[0], "status": r[1], "conclusion": r[2],
+             "started_at": iso(r[3]) if len(r) > 3 else None, "completed_at": iso(r[4]) if len(r) > 4 else None}
+            for i, r in enumerate(runs, 1)]}), encoding="utf-8")
         rf = self.tmp / "result.json"
         if rf.exists():
             rf.unlink()
@@ -210,3 +224,31 @@ def test_starting_on_the_pending_branch_works(world):
     res = world.receive()
     assert res["state"] == "main_updated", res["out"]
     assert world.remote("refs/heads/main") == sha and git(world.pc, "branch", "--show-current") == "main"
+
+
+def test_a_skipped_run_from_a_pull_request_does_not_hide_the_real_result(world):
+    sha = world.pending("1.5.4")
+    res = world.receive("pass_then_skipped")
+    assert res["state"] == "tagged", res["out"]
+    assert world.remote("refs/tags/v1.5.4") == sha
+
+
+def test_a_skipped_run_cannot_turn_a_failure_into_a_pass(world):
+    world.pending("1.5.4")
+    main = world.remote("refs/heads/main")
+    res = world.receive("fail_then_skipped")
+    assert res["state"] == "ci_failure" and res["code"] == 1, res["out"]
+    assert world.remote("refs/heads/main") == main
+
+
+def test_waiting_says_about_how_many_minutes_are_left(world):
+    world.pending("1.5.4")
+    res = world.receive("running_for_a_minute")
+    assert res["state"] == "ci_running", res["out"]
+    assert "還在跑：test-windows（約 3 分鐘）" in res["out"], res["out"]
+
+
+def test_the_change_list_keeps_its_indentation(world):
+    world.pending(None, "第一項")
+    res = world.receive()
+    assert "\n  - v" in res["out"].replace("\r\n", "\n"), res["out"]

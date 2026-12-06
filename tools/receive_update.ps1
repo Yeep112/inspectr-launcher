@@ -79,7 +79,7 @@ function G {
         $lines = & $script:GitExe @GitArgs 2>&1 | ForEach-Object { "$_" }
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = $old }
-    $out = (@($lines) -join "`n").Trim()
+    $out = (@($lines) -join "`n").Trim("`r", "`n")         # 只去掉前後空行，保留第一行的縮排
     if ($code -ne 0 -and -not $allow) { throw "git $($GitArgs -join ' ') 失敗（$code）：$out" }
     return @{ Code = $code; Out = $out }
 }
@@ -141,20 +141,60 @@ function Get-CheckRuns([string]$Commit) {
     return @($j.check_runs)
 }
 
+# 平常要跑多久（分鐘）：這一版已經跑完過的就用實際時間，沒有才用這個
+$TypicalMinutes = @{ 'test-windows' = 4.0; 'test-macos' = 1.0 }
+
+function To-Utc($Value) {
+    # GitHub 的時間（2026-12-06T09:20:41Z）；PowerShell 7 會先轉成 DateTime，5.1 是字串
+    if ($null -eq $Value -or "$Value" -eq '') { return $null }
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    try { return [DateTimeOffset]::Parse("$Value", [Globalization.CultureInfo]::InvariantCulture).UtcDateTime } catch { return $null }
+}
+
+function Minutes-Left($Runs, $Waiting, $Need) {
+    # 還在跑的那幾台，最慢的那一台大約還要幾分鐘
+    $now = (Get-Date).ToUniversalTime()
+    $left = $null
+    foreach ($name in $Waiting) {
+        $done = @($Runs | Where-Object { $_.name -eq $name -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' } | ForEach-Object {
+            $a = To-Utc $_.started_at; $b = To-Utc $_.completed_at
+            if ($a -and $b -and $b -gt $a) { ($b - $a).TotalMinutes } } | Sort-Object)
+        if ($done.Count -gt 0) { $typ = $done[[int][math]::Floor($done.Count / 2)] }
+        elseif ($TypicalMinutes.ContainsKey($name)) { $typ = $TypicalMinutes[$name] }
+        else { $typ = 3.0 }
+        $run = $Need[$name]
+        $start = $null
+        if ($run -and $run.status -eq 'in_progress') { $start = To-Utc $run.started_at }
+        if ($start) { $m = $typ - ($now - $start).TotalMinutes } else { $m = $typ + 0.5 }   # 還在排隊：平常的時間再多一點
+        if ($null -eq $left -or $m -gt $left) { $left = $m }
+    }
+    return $left
+}
+
+function Eta-Text($Minutes) {
+    if ($null -eq $Minutes -or $Minutes -le 0.25) { return '快好了' }
+    if ($Minutes -lt 1) { return '不到 1 分鐘' }
+    return "約 $([math]::Ceiling($Minutes)) 分鐘"
+}
+
 function Summarize-Checks($Runs) {
     # 每一個必要的測試取最新的一次；回傳 @{ State = success | running | failure | none; Text }
+    # 被略過（skipped）的不算：例如從 pending 開的 Pull Request 不重跑測試，那一筆不能蓋掉真正的結果
     $need = @($Cfg.checks)
     $latest = @{}
     foreach ($r in $Runs) {
-        if ($need -contains $r.name) {
+        if ($need -contains $r.name -and $r.conclusion -ne 'skipped') {
             if (-not $latest.ContainsKey($r.name) -or [long]$r.id -gt [long]$latest[$r.name].id) { $latest[$r.name] = $r }
         }
     }
     if ($latest.Count -eq 0) { return @{ State = 'none'; Text = '這一版還沒有雲端測試紀錄' } }
-    $bad = @($latest.Values | Where-Object { $_.status -eq 'completed' -and @('success', 'skipped', 'neutral') -notcontains $_.conclusion } | ForEach-Object { $_.name })
+    $bad = @($latest.Values | Where-Object { $_.status -eq 'completed' -and @('success', 'neutral') -notcontains $_.conclusion } | ForEach-Object { $_.name })
     if ($bad.Count -gt 0) { return @{ State = 'failure'; Text = "沒有通過：$($bad -join '、')" } }
     $waiting = @($need | Where-Object { -not $latest.ContainsKey($_) -or $latest[$_].status -ne 'completed' })
-    if ($waiting.Count -gt 0) { return @{ State = 'running'; Text = "還在跑：$($waiting -join '、')" } }
+    if ($waiting.Count -gt 0) {
+        $eta = Eta-Text (Minutes-Left $Runs $waiting $latest)
+        return @{ State = 'running'; Text = "還在跑：$($waiting -join '、')（$eta）" }
+    }
     return @{ State = 'success'; Text = "全部通過：$($need -join '、')" }
 }
 
@@ -166,7 +206,11 @@ function Wait-Checks([string]$Commit) {
         catch { $s = @{ State = 'error'; Text = "讀不到雲端測試結果（$($_.Exception.Message)）" } }
         if ($s.State -eq 'success' -or $s.State -eq 'failure') { return $s }
         if ((Get-Date) -ge $deadline) { return $s }
-        if ($s.Text -ne $last) { Say "  … $($s.Text)，每 $PollSeconds 秒再看一次（最多等 $([math]::Round($MaxWaitSeconds / 60)) 分鐘）"; $last = $s.Text }
+        if ($s.Text -ne $last) {
+            if ($last -eq '') { Say "  每 $PollSeconds 秒看一次結果，最多等 $([math]::Round($MaxWaitSeconds / 60)) 分鐘。" }
+            Say "  … $($s.Text)"
+            $last = $s.Text
+        }
         Start-Sleep -Seconds $PollSeconds
     }
 }
