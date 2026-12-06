@@ -1,73 +1,67 @@
-name: Build Inspectr (Windows + macOS)
+# 發佈：收更新.bat 推上版本標籤（v1.5.4 …）時執行。
+# 在 GitHub 網頁手動發佈 Release、或從 Actions 頁手動執行（輸入標籤）也可以。
+#   1. 先跑雲端測試（test.yml）：在真的 Windows、Mac 上做出 zip 並測過
+#   2. 確認標籤和程式裡每一處的版本號一致
+#   3. 建立（或更新）GitHub Release，附上測過的 Inspectr-windows.zip、Inspectr-macos.zip，說明取自 CHANGELOG.md
+#      → 同事電腦上的 Inspectr 會從最新的 Release 自動更新
+name: Release
 
-# Runs when a release is published on GitHub (or manually from the Actions tab).
-# Builds Inspectr.exe from src/ and attaches Inspectr-windows.zip to the release.
 on:
+  push:
+    tags: ["v*"]
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "要（重新）發佈的版本標籤，例如 v1.5.4"
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
-  build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
+  test:
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install C compiler (zig)
-        run: python -m pip install ziglang
-
-      - name: Build Inspectr.exe
-        working-directory: src
-        run: >
-          python -m ziglang cc -target x86_64-windows-gnu -O2 -municode
-          "-Wl,--subsystem,windows" inspectr.c inspectr.rc -o ../Inspectr.exe
-          -lole32 -lshell32 -luuid -ladvapi32 -luser32
-
-      - name: Package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist/Inspectr | Out-Null
-          Copy-Item Inspectr.exe, inspectr_launcher.py, inspectr.ico, Inspectr_debug.bat, LICENSE dist/Inspectr/
-          Copy-Item docs/* dist/Inspectr/
-          Compress-Archive -Path dist/Inspectr -DestinationPath Inspectr-windows.zip -Force
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Inspectr-windows
-          path: Inspectr-windows.zip
-
-      - name: Attach to release
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" Inspectr-windows.zip --clobber
-
-  build-macos:
+  publish:
+    needs: test
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          ref: ${{ env.TAG }}
 
-      - name: Build the macOS app bundle
-        run: python macos/make_app.py dist
+      - name: The tag matches the version everywhere in the program
+        run: python3 tools/versions.py --check "$TAG"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: Inspectr-macos
-          path: dist/Inspectr-macos.zip
+          path: dist
+          merge-multiple: true
 
-      - name: Attach to release
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/Inspectr-macos.zip --clobber --repo "${{ github.repository }}"
+      - name: Release notes from CHANGELOG.md
+        run: |
+          python3 tools/versions.py --notes "$TAG" > notes.md
+          cat notes.md
+
+      - name: Create (or update) the GitHub Release with the tested zips
+        run: |
+          ls -l dist
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "dist/Inspectr-windows.zip" "dist/Inspectr-macos.zip" --clobber
+            if [ -z "$(gh release view "$TAG" --json body -q .body)" ]; then
+              gh release edit "$TAG" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" "dist/Inspectr-windows.zip" "dist/Inspectr-macos.zip" --verify-tag --title "Inspectr $TAG" --notes-file notes.md
+          fi

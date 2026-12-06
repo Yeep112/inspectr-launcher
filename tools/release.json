@@ -1,0 +1,72 @@
+{
+  "repo": "Yeep112/inspectr-launcher",
+  "name": "Inspectr",
+  "version_file": "inspectr_launcher.py",
+  "data_dir_env": "INSPECTR_DATA_DIR",
+  "exe": "Inspectr.exe",
+  "package_folder": "Inspectr",
+  "mac_app": "Inspectr.app",
+  "mac_executable": "Inspectr",
+  "checks": [
+    "test-windows",
+    "test-macos"
+  ],
+  "assets": [
+    "Inspectr-windows.zip",
+    "Inspectr-macos.zip"
+  ],
+  "version_spots": [
+    [
+      "inspectr_launcher.py",
+      "^VERSION = \"(\\d+\\.\\d+\\.\\d+)\""
+    ],
+    [
+      "inspectr_launcher.py",
+      "^\"\"\"Inspectr\\ launcher\\ v(\\d+\\.\\d+\\.\\d+)"
+    ],
+    [
+      "src/inspectr.c",
+      "^#define APP_VERSION\\s+L\"(\\d+\\.\\d+\\.\\d+)\""
+    ],
+    [
+      "src/inspectr.c",
+      "Inspectr\\.exe\\s+v(\\d+\\.\\d+\\.\\d+)"
+    ],
+    [
+      "src/inspectr.rc",
+      "^FILEVERSION (\\d+,\\d+,\\d+)"
+    ],
+    [
+      "src/inspectr.rc",
+      "^PRODUCTVERSION (\\d+,\\d+,\\d+)"
+    ],
+    [
+      "src/inspectr.rc",
+      "\"FileVersion\", \"(\\d+\\.\\d+\\.\\d+)\""
+    ],
+    [
+      "src/inspectr.rc",
+      "\"ProductVersion\", \"(\\d+\\.\\d+\\.\\d+)\""
+    ],
+    [
+      "macos/Info.plist",
+      "CFBundleVersion</key><string>(\\d+\\.\\d+\\.\\d+)"
+    ],
+    [
+      "macos/Info.plist",
+      "CFBundleShortVersionString</key><string>(\\d+\\.\\d+\\.\\d+)"
+    ],
+    [
+      "macos/Inspectr",
+      "^VERSION=\"(\\d+\\.\\d+\\.\\d+)\""
+    ],
+    [
+      "macos/Inspectr",
+      "^\\#\\ Inspectr\\ v(\\d+\\.\\d+\\.\\d+) for macOS"
+    ],
+    [
+      "docs/使用說明.txt",
+      "Inspectr\\ v(\\d+\\.\\d+\\.\\d+) —"
+    ]
+  ]
+}

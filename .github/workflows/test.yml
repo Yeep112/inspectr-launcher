@@ -1,0 +1,96 @@
+# 雲端測試：每次推到 pending（Claude 準備好的新版本）或 claude/* 分支時，GitHub 開真的 Windows 和 Mac：
+#   test-windows：編譯 Inspectr.exe、打包成 Inspectr-windows.zip，跑全部測試（包含把這個 zip 實際安裝一次、
+#                 用 Windows PowerShell 5.1 測收更新的每一種情況）
+#   test-macos：  做出 Inspectr.app、打包成 Inspectr-macos.zip，跑全部測試（包含實際換一次 app）
+# 收更新.bat 會先確認 test-windows、test-macos 都通過才發佈；發佈時（release.yml）用的也是這裡做出來、測過的 zip。
+name: Tests
+
+on:
+  push:
+    branches: [pending, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    name: test-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the C compiler (zig) and pytest
+        run: python -m pip install ziglang pytest
+
+      - name: Build Inspectr.exe
+        working-directory: src
+        run: >
+          python -m ziglang cc -target x86_64-windows-gnu -O2 -municode
+          "-Wl,--subsystem,windows" inspectr.c inspectr.rc
+          -o "../Inspectr.exe"
+          -lole32 -lshell32 -luuid -ladvapi32 -luser32
+
+      - name: Package Inspectr-windows.zip
+        shell: pwsh
+        run: |
+          $dest = "dist/Inspectr"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE" $dest
+          Copy-Item docs/* $dest
+          Compress-Archive -Path $dest -DestinationPath Inspectr-windows.zip -Force
+
+      - name: Tests
+        env:
+          PACKAGE_ZIP: ${{ github.workspace }}\Inspectr-windows.zip
+        run: python -m pytest -q -rs tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: Inspectr-windows.zip
+          retention-days: 14
+
+  test-macos:
+    name: test-macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      - name: Build Inspectr.app and Inspectr-macos.zip
+        run: python macos/make_app.py dist
+
+      - name: Check the app's start script
+        run: bash -n "macos/Inspectr"
+
+      - name: Tests
+        env:
+          PACKAGE_ZIP: ${{ github.workspace }}/dist/Inspectr-macos.zip
+        run: python -m pytest -q -rs tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-zip
+          path: dist/Inspectr-macos.zip
+          retention-days: 14

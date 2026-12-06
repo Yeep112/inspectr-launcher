@@ -1,0 +1,34 @@
+"""Files that Windows reads in a particular way stay in that form."""
+import py_compile
+
+
+def test_bat_files_are_plain_ascii_with_windows_line_endings(root):
+    bats = sorted(root.glob("*.bat"))
+    assert bats
+    for bat in bats:
+        data = bat.read_bytes()
+        data.decode("ascii")                       # cmd.exe reads them in the console code page (cp950 …)
+        assert b"\n" not in data.replace(b"\r\n", b""), bat.name
+
+
+def test_the_receiver_script_has_a_bom(root):
+    # Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page and garbles the Chinese text
+    assert (root / "tools" / "receive_update.ps1").read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_the_receive_bat_runs_in_one_line(root):
+    # the bat must not need to read more of itself after PowerShell returns: while receiving, the folder
+    # can switch branches, and an older branch may not have the bat at all
+    lines = [l for l in (root / "收更新.bat").read_text(encoding="ascii").splitlines()
+             if l.strip() and not l.lower().startswith(("rem", "@echo"))]
+    assert len(lines) == 1 and "receive_update.ps1" in lines[0] and "& pause" in lines[0]
+
+
+def test_python_files_compile(root, tmp_path):
+    for path in [*root.glob("*.py"), *root.glob("tools/*.py"), *root.glob("macos/*.py")]:
+        py_compile.compile(str(path), cfile=str(tmp_path / (path.name + "c")), doraise=True)
+
+
+def test_the_user_guide_keeps_its_bom_for_notepad(root):
+    for txt in root.glob("docs/*.txt"):
+        assert txt.read_bytes().startswith(b"\xef\xbb\xbf"), txt.name

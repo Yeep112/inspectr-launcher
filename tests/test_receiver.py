@@ -1,0 +1,212 @@
+"""收更新 (tools/receive_update.ps1) against a fake GitHub: a bare repo as "origin", one clone as the
+developer (pushes pending), one clone as your computer. The cloud tests come from a JSON file.
+Runs with Windows PowerShell 5.1 on Windows (what your computer has) and pwsh elsewhere if installed."""
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+PS = shutil.which("powershell") if os.name == "nt" else shutil.which("pwsh")
+GIT = shutil.which("git")
+pytestmark = pytest.mark.skipif(not (PS and GIT), reason="needs PowerShell and git")
+
+ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+           GIT_COMMITTER_EMAIL="t@t", GIT_TERMINAL_PROMPT="0", RECEIVE_GIT=GIT or "")
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run([GIT, *args], cwd=cwd, env=ENV, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if check and r.returncode:
+        raise AssertionError(f"git {' '.join(args)}: {r.stdout}{r.stderr}")
+    return r.stdout.strip()
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def app_py(version):
+    return f'"""demo launcher v{version}"""\nVERSION = "{version}"\n'
+
+
+CHANGELOG = "# 更新紀錄\n\n## v1.5.3\n\n- 目前的版本\n"
+
+
+class World:
+    def __init__(self, tmp, root):
+        self.tmp = tmp
+        self.origin = tmp / "origin.git"
+        git(tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        seed = tmp / "seed"
+        git(tmp, "init", "-q", "-b", "main", str(seed))
+        (seed / "tools").mkdir(exist_ok=True)
+        shutil.copy2(root / "tools" / "receive_update.ps1", seed / "tools" / "receive_update.ps1")
+        write(seed / "tools" / "release.json", json.dumps({
+            "repo": "Yeep112/demo", "name": "Demo", "version_file": "app.py",
+            "checks": ["test-windows", "test-macos"], "assets": ["Demo-windows.zip"]}))
+        write(seed / "app.py", app_py("1.5.3"))
+        write(seed / "CHANGELOG.md", CHANGELOG)
+        git(seed, "add", "-A")
+        git(seed, "commit", "-qm", "v1.5.3")
+        git(seed, "remote", "add", "origin", str(self.origin))
+        git(seed, "push", "-q", "origin", "main")
+        git(seed, "tag", "v1.5.3")
+        git(seed, "push", "-q", "origin", "v1.5.3")
+        self.dev = tmp / "dev"
+        self.pc = tmp / "pc"
+        git(tmp, "clone", "-q", str(self.origin), str(self.dev))
+        git(tmp, "clone", "-q", str(self.origin), str(self.pc))
+
+    def pending(self, version=None, note="新功能", extra="x"):
+        """the developer makes one commit on top of origin/main and force-pushes it to pending"""
+        git(self.dev, "fetch", "-q", "origin")
+        git(self.dev, "checkout", "-q", "-B", "work", "origin/main")
+        if version:
+            write(self.dev / "app.py", app_py(version))
+            write(self.dev / "CHANGELOG.md", CHANGELOG.replace("## v1.5.3", f"## v{version}\n\n- {note}\n\n## v1.5.3"))
+        write(self.dev / "feature.txt", extra)
+        git(self.dev, "add", "-A")
+        git(self.dev, "commit", "-qm", f"v{version or 'same'}: {note}")
+        git(self.dev, "push", "-qf", "origin", "HEAD:pending")
+        return git(self.dev, "rev-parse", "HEAD")
+
+    def remote(self, ref):
+        out = git(self.tmp, "--git-dir", str(self.origin), "rev-parse", "--verify", "--quiet", ref, check=False)
+        return out or None
+
+    def receive(self, checks="ok", *extra):
+        runs = {"ok": [("test-windows", "completed", "success"), ("test-macos", "completed", "success")],
+                "fail": [("test-windows", "completed", "failure"), ("test-macos", "in_progress", None)],
+                "running": [("test-windows", "completed", "success"), ("test-macos", "in_progress", None)],
+                "none": [], "old_fail_then_pass": [("test-windows", "completed", "failure"),
+                                                   ("test-windows", "completed", "success"),
+                                                   ("test-macos", "completed", "success")]}[checks]
+        cf = self.tmp / "checks.json"
+        cf.write_text(json.dumps({"check_runs": [{"id": i, "name": n, "status": s, "conclusion": c}
+                                                 for i, (n, s, c) in enumerate(runs, 1)]}), encoding="utf-8")
+        rf = self.tmp / "result.json"
+        if rf.exists():
+            rf.unlink()
+        cmd = [PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(self.pc / "tools" / "receive_update.ps1"),
+               "-Yes", "-ChecksFile", str(cf), "-NoReleaseWait", "-ResultFile", str(rf),
+               "-MaxWaitSeconds", "0", "-PollSeconds", "1", *extra]
+        r = subprocess.run(cmd, env=ENV, capture_output=True, timeout=180)
+        out = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
+        assert rf.exists(), out
+        res = json.loads(rf.read_text(encoding="utf-8-sig"))
+        res["code"], res["out"] = r.returncode, out
+        return res
+
+
+@pytest.fixture
+def world(tmp_path, root):
+    return World(tmp_path, root)
+
+
+def test_a_new_version_moves_main_and_gets_its_tag(world):
+    sha = world.pending("1.5.4", "可以拖曳檔案")
+    res = world.receive()
+    assert res["state"] == "tagged" and res["code"] == 0, res["out"]
+    assert res["version"] == "1.5.4" and res["tag"] == "v1.5.4"
+    assert world.remote("refs/heads/main") == sha and world.remote("refs/tags/v1.5.4") == sha
+    assert git(world.pc, "rev-parse", "HEAD") == sha and git(world.pc, "branch", "--show-current") == "main"
+    assert "可以拖曳檔案" in res["out"]                                   # the CHANGELOG notes are shown
+
+
+@pytest.mark.parametrize("checks,state", [("fail", "ci_failure"), ("running", "ci_running"), ("none", "ci_none")])
+def test_nothing_is_published_unless_the_cloud_tests_all_passed(world, checks, state):
+    main = world.remote("refs/heads/main")
+    head = git(world.pc, "rev-parse", "HEAD")
+    world.pending("1.5.4")
+    res = world.receive(checks)
+    assert res["state"] == state and res["code"] == 1, res["out"]
+    assert world.remote("refs/heads/main") == main and world.remote("refs/tags/v1.5.4") is None
+    assert git(world.pc, "rev-parse", "HEAD") == head and not git(world.pc, "status", "--porcelain")
+
+
+def test_a_rerun_that_passed_counts_not_the_older_failure(world):
+    sha = world.pending("1.5.4")
+    res = world.receive("old_fail_then_pass")
+    assert res["state"] == "tagged", res["out"]
+    assert world.remote("refs/tags/v1.5.4") == sha
+
+
+def test_the_same_version_only_updates_main(world):
+    sha = world.pending(None, "只改說明")
+    res = world.receive()
+    assert res["state"] == "main_updated" and res["code"] == 0, res["out"]
+    assert world.remote("refs/heads/main") == sha and res["tag"] is None
+    assert git(world.tmp, "--git-dir", str(world.origin), "tag") == "v1.5.3"
+
+
+def test_nothing_waiting_is_said_plainly(world):
+    res = world.receive()
+    assert res["state"] == "nothing" and res["code"] == 0
+    world.pending(None)
+    world.receive()                                                      # main == pending now
+    res = world.receive()
+    assert res["state"] == "nothing" and res["code"] == 0, res["out"]
+
+
+def test_pending_must_sit_on_top_of_main(world):
+    world.pending("1.5.4")
+    other = world.tmp / "other"                                          # somebody pushed to main afterwards
+    git(world.tmp, "clone", "-q", str(world.origin), str(other))
+    write(other / "hotfix.txt", "x")
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "hotfix")
+    git(other, "push", "-q", "origin", "main")
+    main = world.remote("refs/heads/main")
+    res = world.receive()
+    assert res["state"] == "diverged" and res["code"] == 1, res["out"]
+    assert world.remote("refs/heads/main") == main and world.remote("refs/tags/v1.5.4") is None
+
+
+def test_unsaved_changes_on_the_computer_are_never_touched(world):
+    world.pending("1.5.4")
+    write(world.pc / "app.py", "my own edit\n")
+    res = world.receive()
+    assert res["state"] == "dirty" and res["code"] == 1, res["out"]
+    assert (world.pc / "app.py").read_text(encoding="utf-8") == "my own edit\n"
+    assert world.remote("refs/tags/v1.5.4") is None
+
+
+def test_an_older_version_is_refused(world):
+    world.pending("1.5.2")
+    res = world.receive()
+    assert res["state"] == "version_lower" and res["code"] == 1, res["out"]
+
+
+def test_a_publish_that_stopped_after_main_finishes_next_time(world):
+    sha = world.pending("1.5.4")
+    git(world.dev, "push", "-q", "origin", f"{sha}:refs/heads/main")    # main already moved, tag never made it
+    res = world.receive()
+    assert res["state"] == "tagged" and res["code"] == 0, res["out"]
+    assert world.remote("refs/tags/v1.5.4") == sha
+
+
+def test_a_rejected_push_leaves_github_and_the_folder_as_they_were(world):
+    world.pending("1.5.4")
+    main = world.remote("refs/heads/main")
+    head = git(world.pc, "rev-parse", "HEAD")
+    hook = world.origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho no >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    res = world.receive()
+    assert res["state"] == "push_failed" and res["code"] == 1, res["out"]
+    assert world.remote("refs/heads/main") == main and world.remote("refs/tags/v1.5.4") is None
+    assert git(world.pc, "rev-parse", "HEAD") == head and git(world.pc, "branch", "--show-current") == "main"
+    assert git(world.pc, "tag", "-l", "v1.5.4") == "" and not git(world.pc, "status", "--porcelain")
+
+
+def test_starting_on_the_pending_branch_works(world):
+    # the very first time: the bat only exists on pending, so you switch to it in GitHub Desktop and double-click
+    sha = world.pending(None, "加入收更新")
+    git(world.pc, "fetch", "-q", "origin")
+    git(world.pc, "checkout", "-q", "-b", "pending", "origin/pending")
+    res = world.receive()
+    assert res["state"] == "main_updated", res["out"]
+    assert world.remote("refs/heads/main") == sha and git(world.pc, "branch", "--show-current") == "main"

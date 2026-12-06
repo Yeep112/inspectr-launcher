@@ -1,0 +1,305 @@
+﻿<#
+  收更新（只有開發者用）：Claude 把測試過的新版本放在 GitHub 的 pending 分支，你雙擊「收更新.bat」就會：
+    1. 下載 pending
+    2. 確認 GitHub 上的雲端測試（真的 Windows + Mac）全部通過；還在跑就等，沒通過就不發佈
+    3. 把 main 移到 pending（只接受直接往前接，不會合併出新東西）
+    4. 版本號比 GitHub 上最新的 Release 新：推上版本標籤（例如 v1.5.4），
+       GitHub 就會打包 Windows、Mac 的 zip 發佈 Release，同事電腦上的程式會自己更新
+       版本號沒變：只更新 GitHub 上的程式，同事不會收到更新
+  任何一步沒過就停下來，GitHub 上什麼都不會改，你的資料夾也會回到原本的樣子。
+  設定在 tools\release.json。
+#>
+[CmdletBinding()]
+param(
+    [switch]$Yes,                       # 不問「收下並發佈？」
+    [string]$ChecksFile = '',           # 測試用：用這個 JSON 當作雲端測試結果，不連 GitHub
+    [int]$MaxWaitSeconds = 900,         # 雲端測試還在跑：最多等這麼久
+    [int]$PollSeconds = 30,
+    [switch]$NoReleaseWait,             # 推完不等 GitHub 打包
+    [string]$ResultFile = ''            # 結果寫成 JSON（給測試或其他程式讀）
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+$Cfg = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'release.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json
+$Result = [ordered]@{ state = 'started'; version = $null; tag = $null; pending = $null; message = '' }
+$OldOutEnc = [Console]::OutputEncoding
+
+function Say([string]$Text) { Write-Host $Text }
+
+function Save-Result([string]$State, [string]$Message) {
+    $Result.state = $State
+    $Result.message = $Message
+    if ($ResultFile) {
+        $json = $Result | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText($ResultFile, $json, (New-Object Text.UTF8Encoding $false))
+    }
+}
+
+function Finish([string]$State, [string]$Message, [int]$Code) {
+    Say ''
+    Say $Message
+    Save-Result $State $Message
+    try { [Console]::OutputEncoding = $OldOutEnc } catch { }
+    exit $Code
+}
+
+# ---------------------------------------------------------------- git
+function Find-Git {
+    if ($env:RECEIVE_GIT) { return $env:RECEIVE_GIT }
+    $cmd = Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Path }
+    $cands = @()
+    foreach ($name in @('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432')) {
+        $base = [Environment]::GetEnvironmentVariable($name)
+        if ($base) { $cands += (Join-Path $base 'Git\cmd\git.exe') }
+    }
+    if ($env:LOCALAPPDATA) {
+        $cands += (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe')
+        $desktop = Join-Path $env:LOCALAPPDATA 'GitHubDesktop'
+        if (Test-Path -LiteralPath $desktop) {
+            $apps = Get-ChildItem -LiteralPath $desktop -Directory -Filter 'app-*' -ErrorAction SilentlyContinue |
+                Sort-Object -Descending { try { [version]($_.Name -replace '^app-', '') } catch { [version]'0.0' } }
+            foreach ($a in $apps) { $cands += (Join-Path $a.FullName 'resources\app\git\cmd\git.exe') }
+        }
+    }
+    foreach ($p in $cands) { if (Test-Path -LiteralPath $p) { return $p } }
+    return $null
+}
+
+function G {
+    # 執行 git；回傳 @{ Code; Out }。失敗會丟出錯誤，除非加 -AllowFail。
+    # 刻意不用 param()：git 的 -q、--verify 這些參數要原樣傳給 git，不能被 PowerShell 當成自己的參數。
+    $GitArgs = @($args | ForEach-Object { "$_" })
+    $allow = $false
+    if ($GitArgs -contains '-AllowFail') { $allow = $true; $GitArgs = @($GitArgs | Where-Object { $_ -ne '-AllowFail' }) }
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'            # git 寫到 stderr 的訊息不是錯誤
+    try {
+        $lines = & $script:GitExe @GitArgs 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $old }
+    $out = (@($lines) -join "`n").Trim()
+    if ($code -ne 0 -and -not $allow) { throw "git $($GitArgs -join ' ') 失敗（$code）：$out" }
+    return @{ Code = $code; Out = $out }
+}
+
+function Sha([string]$Ref) {
+    $r = G rev-parse --verify --quiet "$Ref^{commit}" -AllowFail
+    if ($r.Code -ne 0) { return $null }
+    return $r.Out
+}
+
+# ---------------------------------------------------------------- versions
+function Parse-Version([string]$Text) {
+    $m = [regex]::Match("$Text", '(\d+)\.(\d+)\.(\d+)')
+    if (-not $m.Success) { return $null }
+    return [version]("{0}.{1}.{2}" -f $m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value)
+}
+
+function Version-At([string]$Ref) {
+    $r = G show "$($Ref):$($Cfg.version_file)" -AllowFail
+    if ($r.Code -ne 0) { return $null }
+    $m = [regex]::Match($r.Out, '(?m)^VERSION\s*=\s*"(\d+\.\d+\.\d+)"')
+    if (-not $m.Success) { return $null }
+    return $m.Groups[1].Value
+}
+
+function Latest-Tag {
+    # GitHub 上最新的版本標籤（v1.5.3 …）；沒有就回傳 $null
+    $best = $null
+    $r = G ls-remote --tags origin 'refs/tags/v*' -AllowFail
+    if ($r.Code -ne 0) { throw "讀不到 GitHub 上的版本標籤：$($r.Out)" }
+    foreach ($line in ($r.Out -split "`n")) {
+        $m = [regex]::Match($line, 'refs/tags/v(\d+\.\d+\.\d+)$')
+        if ($m.Success) {
+            $v = [version]$m.Groups[1].Value
+            if ($null -eq $best -or $v -gt $best) { $best = $v }
+        }
+    }
+    return $best
+}
+
+function Notes-At([string]$Ref, [string]$Version) {
+    $r = G show "$($Ref):CHANGELOG.md" -AllowFail
+    if ($r.Code -ne 0) { return '' }
+    $text = $r.Out -replace "`r", ''
+    $m = [regex]::Match($text, "(?ms)^## v$([regex]::Escape($Version))[^\n]*\n(.*?)(?=^## v|\z)")
+    if (-not $m.Success) { return '' }
+    return $m.Groups[1].Value.Trim()
+}
+
+# ---------------------------------------------------------------- cloud tests
+function Get-CheckRuns([string]$Commit) {
+    if ($ChecksFile) {
+        $j = [IO.File]::ReadAllText($ChecksFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    } else {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $uri = "https://api.github.com/repos/$($Cfg.repo)/commits/$Commit/check-runs?per_page=100"
+        $j = Invoke-RestMethod -Uri $uri -TimeoutSec 20 -Headers @{ 'User-Agent' = 'launcher-receive'; 'Accept' = 'application/vnd.github+json' }
+    }
+    return @($j.check_runs)
+}
+
+function Summarize-Checks($Runs) {
+    # 每一個必要的測試取最新的一次；回傳 @{ State = success | running | failure | none; Text }
+    $need = @($Cfg.checks)
+    $latest = @{}
+    foreach ($r in $Runs) {
+        if ($need -contains $r.name) {
+            if (-not $latest.ContainsKey($r.name) -or [long]$r.id -gt [long]$latest[$r.name].id) { $latest[$r.name] = $r }
+        }
+    }
+    if ($latest.Count -eq 0) { return @{ State = 'none'; Text = '這一版還沒有雲端測試紀錄' } }
+    $bad = @($latest.Values | Where-Object { $_.status -eq 'completed' -and @('success', 'skipped', 'neutral') -notcontains $_.conclusion } | ForEach-Object { $_.name })
+    if ($bad.Count -gt 0) { return @{ State = 'failure'; Text = "沒有通過：$($bad -join '、')" } }
+    $waiting = @($need | Where-Object { -not $latest.ContainsKey($_) -or $latest[$_].status -ne 'completed' })
+    if ($waiting.Count -gt 0) { return @{ State = 'running'; Text = "還在跑：$($waiting -join '、')" } }
+    return @{ State = 'success'; Text = "全部通過：$($need -join '、')" }
+}
+
+function Wait-Checks([string]$Commit) {
+    $deadline = (Get-Date).AddSeconds($MaxWaitSeconds)
+    $last = ''
+    while ($true) {
+        try { $s = Summarize-Checks (Get-CheckRuns $Commit) }
+        catch { $s = @{ State = 'error'; Text = "讀不到雲端測試結果（$($_.Exception.Message)）" } }
+        if ($s.State -eq 'success' -or $s.State -eq 'failure') { return $s }
+        if ((Get-Date) -ge $deadline) { return $s }
+        if ($s.Text -ne $last) { Say "  … $($s.Text)，每 $PollSeconds 秒再看一次（最多等 $([math]::Round($MaxWaitSeconds / 60)) 分鐘）"; $last = $s.Text }
+        Start-Sleep -Seconds $PollSeconds
+    }
+}
+
+# ---------------------------------------------------------------- release
+function Wait-Release([string]$Tag) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $deadline = (Get-Date).AddMinutes(15)
+    Say "  GitHub 正在打包 Windows、Mac 的 zip（約 5 分鐘）…"
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$($Cfg.repo)/releases/tags/$Tag" -TimeoutSec 20 -Headers @{ 'User-Agent' = 'launcher-receive' }
+            $names = @($rel.assets | ForEach-Object { $_.name })
+            $missing = @($Cfg.assets | Where-Object { $names -notcontains $_ })
+            if ($missing.Count -eq 0 -and -not $rel.draft) { return $true }
+        } catch { }
+        Start-Sleep -Seconds 20
+    }
+    return $false
+}
+
+# ================================================================ main
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }   # git 的輸出（含中文說明）用 UTF-8 讀
+Say "=== 收更新：$($Cfg.name) ==="
+
+$script:GitExe = Find-Git
+if (-not $script:GitExe) { Finish 'no_git' '找不到 git。請先安裝 GitHub Desktop（或 Git for Windows）再按一次收更新。' 1 }
+Set-Location -LiteralPath $Root
+if ((G rev-parse --is-inside-work-tree -AllowFail).Code -ne 0) {
+    Finish 'not_repo' "這個資料夾不是用 GitHub Desktop 下載（clone）的：$Root`n請用 GitHub Desktop 的 File → Clone repository 下載 $($Cfg.repo)，再從那個資料夾按收更新。" 1
+}
+$dirty = (G status --porcelain --untracked-files=no).Out
+if ($dirty) { Finish 'dirty' "資料夾裡有還沒存（commit）的修改，為了不蓋掉它們，這次先不收：`n$dirty`n請在 GitHub Desktop 存好或捨棄後再按一次。" 1 }
+
+$startBranch = (G rev-parse --abbrev-ref HEAD).Out
+$startHead = Sha 'HEAD'
+Say '下載 GitHub 上的最新狀態…'
+$f = G fetch --prune --tags origin -AllowFail
+if ($f.Code -ne 0) { Finish 'fetch_failed' "連不上 GitHub（$($f.Out)）。確認網路後再按一次。" 1 }
+
+$pend = Sha 'refs/remotes/origin/pending'
+$main = Sha 'refs/remotes/origin/main'
+if (-not $pend) { Finish 'nothing' '目前沒有待發佈的更新。' 0 }
+$Result.pending = $pend
+$newVer = Version-At 'refs/remotes/origin/pending'
+$latest = Latest-Tag
+if (-not $newVer) { Finish 'bad_version' "pending 裡的 $($Cfg.version_file) 讀不到版本號，請告訴 Claude。" 1 }
+$needTag = ($null -eq $latest) -or ([version]$newVer -gt $latest)
+$Result.version = $newVer
+if ($pend -eq $main -and -not $needTag) { Finish 'nothing' "目前沒有待發佈的更新（GitHub 上已經是 v$newVer）。" 0 }
+if ((G merge-base --is-ancestor refs/remotes/origin/main refs/remotes/origin/pending -AllowFail).Code -ne 0) {
+    Finish 'diverged' 'pending 沒有接在 GitHub 上最新的 main 後面（可能 main 之後又有新的修改），所以不收。請告訴 Claude「pending 沒接在 main 後面」。' 1
+}
+if ($null -ne $latest -and [version]$newVer -lt $latest) {
+    Finish 'version_lower' "pending 的版本 v$newVer 比 GitHub 上最新的 v$latest 還舊，所以不收。請告訴 Claude。" 1
+}
+
+Say ''
+if ($needTag) {
+    $was = if ($null -eq $latest) { '（還沒有發佈過）' } else { "（目前 v$latest）" }
+    Say "待發佈：$($Cfg.name) v$newVer $was"
+    $notes = Notes-At 'refs/remotes/origin/pending' $newVer
+    if ($notes) { Say ''; Say $notes }
+} else {
+    Say "這次版本號沒變（v$newVer）：只更新 GitHub 上的程式，同事的電腦不會收到更新。"
+}
+$log = (G log "--format=  - %s" "refs/remotes/origin/main..refs/remotes/origin/pending").Out
+if ($log) { Say ''; Say '包含的修改：'; Say $log }
+
+Say ''
+Say '確認 GitHub 上的雲端測試…'
+$ci = Wait-Checks $pend
+if ($ci.State -ne 'success') {
+    $why = switch ($ci.State) {
+        'failure' { "✗ $($ci.Text)，所以這次不發佈。把這段訊息告訴 Claude，修好後再按一次收更新。" }
+        'running' { "雲端測試還沒跑完（$($ci.Text)），所以這次先不發佈。等幾分鐘再按一次收更新就好。" }
+        'none'    { "這一版沒有雲端測試紀錄（GitHub 可能還在排隊），所以不發佈。等幾分鐘再按一次；一直這樣的話請告訴 Claude「CI 沒有跑」。" }
+        default   { "$($ci.Text)，沒辦法確認 Windows、Mac 都通過，所以這次不發佈。確認網路後再按一次。" }
+    }
+    Finish "ci_$($ci.State)" $why 1
+}
+Say "  ✓ $($ci.Text)"
+
+if (-not $Yes) {
+    $ans = Read-Host "`n收下並發佈？（直接 Enter = 是，輸入 n = 取消）"
+    if ($ans -match '^\s*(n|no)\s*$') { Finish 'cancelled' '已取消，什麼都沒有改。' 0 }
+}
+
+$tag = "v$newVer"
+$hadMain = [bool](Sha 'refs/heads/main')
+$oldMain = Sha 'refs/heads/main'
+if ($hadMain -and (G merge-base --is-ancestor refs/heads/main refs/remotes/origin/pending -AllowFail).Code -ne 0) {
+    Finish 'local_commits' '你電腦上的 main 有 GitHub 上沒有的修改，為了不弄丟它們，這次先不收。請在 GitHub Desktop 先 Push（或告訴 Claude）。' 1
+}
+$madeTag = $false
+$pushedMain = $false
+try {
+    if ($hadMain) { G checkout -q main | Out-Null } else { G checkout -q -b main refs/remotes/origin/main | Out-Null }
+    G merge -q --ff-only refs/remotes/origin/pending | Out-Null
+    if ($needTag) {
+        if (Sha "refs/tags/$tag") { G tag -d $tag | Out-Null }          # 只在你電腦上、GitHub 上沒有的舊標籤
+        G tag $tag $pend | Out-Null
+        $madeTag = $true
+    }
+    Say ''
+    Say '推到 GitHub…'
+    G push origin "$($pend):refs/heads/main" | Out-Null
+    $pushedMain = $true
+    if ($needTag) { G push origin "refs/tags/$tag" | Out-Null }
+} catch {
+    $err = $_.Exception.Message
+    if (-not $pushedMain) {
+        # GitHub 上什麼都沒變：把你電腦上的資料夾也恢復原狀
+        try {
+            if ($madeTag) { G tag -d $tag -AllowFail | Out-Null }
+            if ($hadMain) {
+                G checkout -q main -AllowFail | Out-Null
+                G reset -q --hard $oldMain -AllowFail | Out-Null      # 一開始就確認過沒有未存的修改
+            }
+            if ($startBranch -ne 'HEAD') { G checkout -q $startBranch -AllowFail | Out-Null } else { G checkout -q --detach $startHead -AllowFail | Out-Null }
+            if (-not $hadMain) { G branch -D main -AllowFail | Out-Null }
+        } catch { }
+        Finish 'push_failed' "推到 GitHub 失敗，所以沒有發佈（資料夾已恢復原狀）：`n$err`n確認 GitHub Desktop 已經登入、網路正常後再按一次。" 1
+    }
+    Finish 'tag_failed' "main 已經更新，但版本標籤 $tag 推不上去：`n$err`n再按一次收更新就會接著完成發佈。" 1
+}
+
+$Result.tag = if ($needTag) { $tag } else { $null }
+if (-not $needTag) {
+    Finish 'main_updated' "完成：GitHub 上的 $($Cfg.name) 程式已更新（版本號仍是 v$newVer，同事不會收到更新）。" 0
+}
+if ($NoReleaseWait) { Finish 'tagged' "完成：已推上 $tag，GitHub 正在打包發佈。進度：https://github.com/$($Cfg.repo)/actions" 0 }
+if (Wait-Release $tag) {
+    Finish 'published' "完成：$($Cfg.name) $tag 已發佈。同事電腦上的程式下次開啟時會自動更新。`nhttps://github.com/$($Cfg.repo)/releases/tag/$tag" 0
+}
+Finish 'tagged' "已推上 $tag，但 GitHub 打包超過 15 分鐘還沒好。請看進度：https://github.com/$($Cfg.repo)/actions`n（打包沒通過的話，把那頁的訊息告訴 Claude。）" 1

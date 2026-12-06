@@ -67,10 +67,7 @@ install automatically (takes effect the next time Inspectr starts). Change it in
 accepted, the release zip must contain `Inspectr.exe` and `inspectr_launcher.py`, and a failed
 update is rolled back.
 
-**Publishing an update:** bump the version in `macos/Info.plist`, `APP_VERSION` in `src/inspectr.c`, the version in `src/inspectr.rc`
-and `VERSION` in `inspectr_launcher.py`, commit, then create a GitHub release with a higher tag
-(e.g. `v1.4.1`). GitHub Actions builds and attaches `Inspectr-windows.zip`, which every
-installed Inspectr picks up.
+**Publishing an update:** see [發佈與更新.md](發佈與更新.md). In short: set the version with `python tools/versions.py X.Y.Z`, add a `## vX.Y.Z` section to `CHANGELOG.md` and push to the `pending` branch. When the cloud tests (real Windows + Mac) pass, double-click `收更新.bat`: it moves `main` and pushes the tag `vX.Y.Z`, and GitHub Actions publishes the release with the tested `Inspectr-windows.zip` and `Inspectr-macos.zip`, which every installed copy picks up.
 
 ## macOS
 
