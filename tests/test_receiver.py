@@ -61,7 +61,7 @@ class World:
         git(tmp, "clone", "-q", str(self.origin), str(self.dev))
         git(tmp, "clone", "-q", str(self.origin), str(self.pc))
 
-    def pending(self, version=None, note="新功能", extra="x"):
+    def pending(self, version=None, note="新功能", extra="x", checks=None):
         """the developer makes one commit on top of origin/main and force-pushes it to pending"""
         git(self.dev, "fetch", "-q", "origin")
         git(self.dev, "checkout", "-q", "-B", "work", "origin/main")
@@ -69,6 +69,10 @@ class World:
             write(self.dev / "app.py", app_py(version))
             write(self.dev / "CHANGELOG.md", CHANGELOG.replace("## v1.5.3", f"## v{version}\n\n- {note}\n\n## v1.5.3"))
         write(self.dev / "feature.txt", extra)
+        if checks is not None:                    # this version lists other cloud tests
+            cfg = json.loads((self.dev / "tools" / "release.json").read_text(encoding="utf-8"))
+            cfg["checks"] = checks
+            write(self.dev / "tools" / "release.json", json.dumps(cfg))
         git(self.dev, "add", "-A")
         git(self.dev, "commit", "-qm", f"v{version or 'same'}: {note}")
         git(self.dev, "push", "-qf", "origin", "HEAD:pending")
@@ -80,6 +84,10 @@ class World:
 
     def receive(self, checks="ok", *extra):
         runs = {"ok": [("test-windows", "completed", "success"), ("test-macos", "completed", "success")],
+                "ok_and_py39": [("test-windows", "completed", "success"), ("test-macos", "completed", "success"),
+                                ("test-windows-py39", "completed", "success")],
+                "py39_fails": [("test-windows", "completed", "success"), ("test-macos", "completed", "success"),
+                               ("test-windows-py39", "completed", "failure")],
                 "fail": [("test-windows", "completed", "failure"), ("test-macos", "in_progress", None)],
                 "running": [("test-windows", "completed", "success"), ("test-macos", "in_progress", None)],
                 "none": [], "old_fail_then_pass": [("test-windows", "completed", "failure"),
@@ -252,3 +260,21 @@ def test_the_change_list_keeps_its_indentation(world):
     world.pending(None, "第一項")
     res = world.receive()
     assert "\n  - v" in res["out"].replace("\r\n", "\n"), res["out"]
+
+
+def test_a_cloud_test_added_in_pending_is_waited_for_the_same_time(world):
+    # the computer's release.json only knows test-windows + test-macos; pending adds test-windows-py39
+    world.pending(None, "加 3.9 測試", checks=["test-windows", "test-windows-py39", "test-macos"])
+    res = world.receive("ok")
+    assert res["state"] == "ci_running" and world.remote("refs/heads/pending") != world.remote("refs/heads/main"), res["out"]
+    assert "test-windows-py39" in res["out"]
+    res = world.receive("py39_fails")
+    assert res["state"] == "ci_failure", res["out"]
+    res = world.receive("ok_and_py39")
+    assert res["state"] == "main_updated" and "test-windows-py39" in res["out"], res["out"]
+
+
+def test_pending_cannot_drop_a_cloud_test_the_computer_already_waits_for(world):
+    world.pending(None, "少一個測試", checks=["test-windows"])
+    res = world.receive("running")                # test-macos is still running: it is still waited for
+    assert res["state"] == "ci_running" and "test-macos" in res["out"], res["out"]

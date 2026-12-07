@@ -7,7 +7,8 @@
        GitHub 就會打包 Windows、Mac 的 zip 發佈 Release，同事電腦上的程式會自己更新
        版本號沒變：只更新 GitHub 上的程式，同事不會收到更新
   任何一步沒過就停下來，GitHub 上什麼都不會改，你的資料夾也會回到原本的樣子。
-  設定在 tools\release.json。
+  設定在 tools\release.json。要等的雲端測試 = 這台電腦的 release.json 加上 pending 裡的 release.json（取聯集），
+  所以 pending 新加的測試當次就會被等，原本就有的測試也不會被略過。
 #>
 [CmdletBinding()]
 param(
@@ -130,6 +131,15 @@ function Notes-At([string]$Ref, [string]$Version) {
 }
 
 # ---------------------------------------------------------------- cloud tests
+$script:NeedChecks = @($Cfg.checks)
+
+function Checks-At([string]$Ref) {
+    # 那一版自己的 tools/release.json 列的雲端測試（讀不到就是空的）
+    $r = G show "$($Ref):tools/release.json" -AllowFail
+    if ($r.Code -ne 0) { return @() }
+    try { return @(($r.Out | ConvertFrom-Json).checks | Where-Object { "$_" -ne '' } | ForEach-Object { "$_" }) } catch { return @() }
+}
+
 function Get-CheckRuns([string]$Commit) {
     if ($ChecksFile) {
         $j = [IO.File]::ReadAllText($ChecksFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -180,7 +190,7 @@ function Eta-Text($Minutes) {
 function Summarize-Checks($Runs) {
     # 每一個必要的測試取最新的一次；回傳 @{ State = success | running | failure | none; Text }
     # 被略過（skipped）的不算：例如從 pending 開的 Pull Request 不重跑測試，那一筆不能蓋掉真正的結果
-    $need = @($Cfg.checks)
+    $need = @($script:NeedChecks)
     $latest = @{}
     foreach ($r in $Runs) {
         if ($need -contains $r.name -and $r.conclusion -ne 'skipped') {
@@ -280,6 +290,9 @@ if ($needTag) {
 $log = (G log "--format=  - %s" "refs/remotes/origin/main..refs/remotes/origin/pending").Out
 if ($log) { Say ''; Say '包含的修改：'; Say $log }
 
+foreach ($c in (Checks-At 'refs/remotes/origin/pending')) {
+    if ($script:NeedChecks -notcontains $c) { $script:NeedChecks += $c }
+}
 Say ''
 Say '確認 GitHub 上的雲端測試…'
 $ci = Wait-Checks $pend
