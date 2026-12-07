@@ -7,6 +7,17 @@
 
 ---
 
+## 2026-12-07 Release 說明空白的 bug、刪掉舊分支（版本號不變：v1.5.4）
+
+- **Release 說明是空的（v1.5.4 第一次遇到）**：`release.yml` 呼叫 `tools/versions.py --notes "$TAG"`，TAG 是 `v1.5.4`，
+  但 `notes()` 只認 `1.5.4`，所以印出空白，`gh release create --notes-file` 就發了空白說明的 Release。
+  12-06 建流程時就有，這是第一次推標籤發版才遇到。
+- `tools/versions.py`：`notes()` 去掉開頭的 `v`。`tests/test_versions.py`：`--notes v9.8.7`、`notes("v" + VERSION)` 也要讀得到。
+- `.github/workflows/release.yml`：說明是空的就 `exit 1`、不發佈；Release 已存在時，說明「只有空白或換行」也算空的，會補上。
+  `tests/test_files.py`：`test_the_release_never_publishes_empty_notes`。
+- v1.5.4 的 Release 說明要使用者在 GitHub 手動貼上（重跑 release.yml 會用 v1.5.4 那個 commit 裡舊的 versions.py，補不上）。
+- 分支 `release/v1.5.1` 可以刪（Qt 修正已在 v1.5.4 移植；使用者 2026-12-07 同意）。Claude 的工作環境不能刪 GitHub 上的分支（git push --delete 和 API 都被擋），請使用者在 GitHub 的 Branches 頁刪；之後的對話看到它還在，可以再提醒。
+
 ## 2026-12-07 v1.5.4 plottr 找不到 Qt 套件時詢問安裝 PyQt5（會發 Release）
 
 - 從分支 `release/v1.5.1`（2026-12-04，另一個對話，commit 1883b92，從沒併入 main）移植 Qt 那段到目前的 main。

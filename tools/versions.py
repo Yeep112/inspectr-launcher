@@ -46,6 +46,7 @@ def changelog_sections():
 
 
 def notes(version):
+    version = version.strip().lstrip("vV")          # the release workflow passes the tag, e.g. "v1.5.4"
     return next((body for v, body in changelog_sections() if v == version), "")
 
 

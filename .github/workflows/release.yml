@@ -58,6 +58,10 @@ jobs:
         run: |
           python3 tools/versions.py --notes "$TAG" > notes.md
           cat notes.md
+          if [ -z "$(tr -d '[:space:]' < notes.md)" ]; then
+            echo "::error::CHANGELOG.md 沒有 $TAG 的說明（## ${TAG}），不發佈空白說明的 Release"
+            exit 1
+          fi
 
       - name: Create (or update) the GitHub Release with the tested zips
         run: |
@@ -69,7 +73,7 @@ jobs:
           fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "dist/Inspectr-windows.zip" "dist/Inspectr-macos.zip" --clobber
-            if [ -z "$(gh release view "$TAG" --json body -q .body)" ]; then
+            if [ -z "$(gh release view "$TAG" --json body -q .body | tr -d '[:space:]')" ]; then   # 空白或只有換行
               gh release edit "$TAG" --notes-file notes.md
             fi
           else

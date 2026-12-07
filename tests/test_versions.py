@@ -17,6 +17,7 @@ def test_the_changelog_describes_the_current_version(launcher):
     top, body = versions.changelog_sections()[0]
     assert top == launcher.VERSION and body.strip()
     assert versions.notes(launcher.VERSION) == body
+    assert versions.notes("v" + launcher.VERSION) == body
 
 
 def test_bumping_moves_every_place_together(tmp_path, root, config):
@@ -39,3 +40,5 @@ def test_bumping_moves_every_place_together(tmp_path, root, config):
         # only the number changed: same length difference, same line endings, BOM kept
         assert new.count(b"\r\n") == before[rel].count(b"\r\n") and new[:3] == before[rel][:3], rel
     assert run("--notes", "9.8.7").stdout.decode("utf-8").strip() == "- 測試用的一版"
+    # the release workflow passes the tag itself ("v9.8.7"); that must find the same notes
+    assert run("--notes", "v9.8.7").stdout.decode("utf-8").strip() == "- 測試用的一版"

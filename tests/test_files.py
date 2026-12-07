@@ -61,3 +61,8 @@ def test_the_zip_has_no_developer_documents():
     names = [n.replace("\\", "/").rsplit("/", 1)[-1] for n in zipfile.ZipFile(os.environ["PACKAGE_ZIP"]).namelist()]
     for dev_file in ("CLAUDE.md", "AGENTS.md", "README.md"):
         assert dev_file not in names, dev_file
+
+
+def test_the_release_never_publishes_empty_notes(root):
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert 'tr -d \'[:space:]\' < notes.md' in workflow and "exit 1" in workflow
