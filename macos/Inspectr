@@ -1,5 +1,5 @@
 #!/bin/bash
-# Inspectr v1.5.3 for macOS - the executable inside Inspectr.app/Contents/MacOS
+# Inspectr v1.5.4 for macOS - the executable inside Inspectr.app/Contents/MacOS
 # Finds a conda/Python environment that has plottr (automatically, or asks),
 # remembers it per Mac, and runs inspectr_launcher.py with it.
 # Unofficial launcher. https://github.com/Yeep112/inspectr-launcher  (MIT License)
@@ -14,7 +14,7 @@ LAUNCHER_PY="inspectr_launcher.py"
 SETTINGS_FLAG="--inspectr-settings"
 FILE_FLAG="--dbpath"
 ENV_PREFIX="INSPECTR"
-VERSION="1.5.3"
+VERSION="1.5.4"
 PREFERRED_ENV="qcodes"
 NL=$'\n'
 

@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.5.3  (Windows + macOS)
+"""Inspectr launcher v1.5.4  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
   * shows the Inspectr icon / name in the taskbar (pinning pins Inspectr.exe)
   * offers to pip-install missing packages (plottr, pyvisa, ...) with one click
+  * offers to install the Qt package plottr needs (pip installs plottr without one)
   * reports errors while running (e.g. a .db that cannot be opened)
   * checks GitHub for a new release and updates itself (auto / ask / off)
   * settings window: environment, packages, updates, .db file association
@@ -32,7 +33,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.5.3"
+VERSION = "1.5.4"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -346,6 +347,65 @@ def handle_missing_module(exc):
                          + f"\n\n完整錯誤記錄在：\n{LOG_PATH}")
             return False
     show_message(manual_install_hint(module, package) + f"\n\n完整錯誤記錄在：\n{LOG_PATH}")
+    return False
+
+
+# ================================================================ Qt binding
+# plottr draws with Qt through qtpy; plottr from pip installs no Qt package, so plottr-inspectr fails with
+# qtpy's QtBindingsNotFoundError ("No Qt bindings could be found"). Also raised when the Qt package is
+# installed but cannot be loaded (qtpy tries every binding and reports that none works).
+# Ported from branch release/v1.5.1 (2026-12-04, commit 1883b92), which was never merged.
+QT_MODULES = {"pyqt5": "PyQt5", "pyside6": "PySide6", "pyqt6": "PyQt6", "pyside2": "PySide2"}
+
+
+def is_qt_binding_problem(exc):
+    """qtpy found no usable Qt binding."""
+    return (type(exc).__name__ == "QtBindingsNotFoundError"
+            or "No Qt bindings could be found" in str(exc))
+
+
+def qt_package_for_plottr(requirements=None):
+    """The Qt package this plottr version asks for; PyQt5 for older plottr that names none."""
+    if requirements is None:
+        try:
+            from importlib import metadata
+            requirements = metadata.requires("plottr") or []
+        except Exception:
+            requirements = []
+    for requirement in requirements:
+        if "extra ==" in requirement:
+            continue
+        name = re.split(r"[\s;<>=!~\[(]", requirement.strip(), maxsplit=1)[0].lower()
+        if name in QT_MODULES:
+            return QT_MODULES[name]
+    return "PyQt5"
+
+
+def handle_missing_qt():
+    """Offer to install (or repair) the Qt package. Returns True if Inspectr was restarted."""
+    package = qt_package_for_plottr()
+    installed = package_version(package)
+    rounds = int(os.environ.get("INSPECTR_PIP_ROUND", "0") or 0)
+    progress = "會開一個視窗顯示安裝進度" if IS_WINDOWS else "完成後會通知你"
+    if installed:
+        question = (f"這個環境已經有 {package} {installed}，但無法載入"
+                    f"（可能檔案損壞或版本衝突）。\n\n環境：{sys.prefix}\n\n"
+                    f"要重新安裝 {package} 嗎？\n（{progress}，需要網路）")
+        args = ["--force-reinstall", package]
+    else:
+        question = (f"這個環境沒有 plottr 需要的 Qt 圖形介面套件（{package}）。\n\n"
+                    f"環境：{sys.prefix}\n\n要現在幫你安裝嗎？\n（{progress}，需要網路，約 1～3 分鐘）")
+        args = [package]
+    log_text("Qt binding missing", f"package: {package}, installed: {installed or 'no'}, environment: {sys.prefix}")
+    if rounds < MAX_PIP_ROUNDS and ask_yes_no(question):
+        if pip_install(args) and module_available(package):
+            os.environ["INSPECTR_PIP_ROUND"] = str(rounds + 1)
+            relaunch()
+            return True
+    terminal = "命令提示字元" if IS_WINDOWS else "終端機"
+    show_message(f"缺少可用的 Qt 套件，Inspectr 無法開啟。\n\n可以打開「{terminal}」輸入：\n"
+                 f"    \"{console_python()}\" -m pip install {' '.join(args)}\n\n"
+                 f"完整錯誤記錄在：\n{LOG_PATH}")
     return False
 
 
@@ -773,6 +833,10 @@ def offer_update_after_failure():
 # ================================================================ errors
 def report_startup_error(exc):
     path = log_exception("startup error", type(exc), exc, exc.__traceback__)
+    if is_qt_binding_problem(exc):
+        if not handle_missing_qt():
+            offer_update_after_failure()
+        return
     if isinstance(exc, ModuleNotFoundError) and exc.name:
         handle_missing_module(exc)
         return

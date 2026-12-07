@@ -40,7 +40,7 @@
   （`match`、執行時會被求值的 `X | Y` 型別註記…）；用到新版才有的函式要有退路（例如 try/except）。
   雲端的 `test-windows-py39` 用 Python 3.9 跑全部測試。
 - `inspectr_launcher.py` 除了啟動時 import 的 `plottr` 之外，只用 Python 標準函式庫；不新增要另外 pip 安裝的依賴。
-- 不在沒有詢問使用者的情況下安裝或更新環境裡的套件。現有的安裝功能（缺少套件時詢問並用 pip 安裝；啟動時出現 `DLL load failed` 時，詢問後用 conda / pip 重新安裝壞掉的套件（例如 matplotlib、libraqm））
+- 不在沒有詢問使用者的情況下安裝或更新環境裡的套件。現有的安裝功能（缺少套件時詢問並用 pip 安裝；plottr 找不到 Qt 套件時詢問安裝 PyQt5；啟動時出現 `DLL load failed` 時，詢問後用 conda / pip 重新安裝壞掉的套件（例如 matplotlib、libraqm））
   一律先問；新功能也要照做。
 - 版本號同時出現在 Python、exe（`src/inspectr.c`、`src/inspectr.rc`）、Mac app（`macos/Inspectr`、`macos/Info.plist`）
   與使用說明，只用 `tools/versions.py` 改，雲端測試會檢查全部一致。

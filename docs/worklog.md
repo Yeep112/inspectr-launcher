@@ -7,6 +7,23 @@
 
 ---
 
+## 2026-12-07 v1.5.4 plottr 找不到 Qt 套件時詢問安裝 PyQt5（會發 Release）
+
+- 從分支 `release/v1.5.1`（2026-12-04，另一個對話，commit 1883b92，從沒併入 main）移植 Qt 那段到目前的 main。
+  那個分支另外兩項（macOS app、整理資料夾）main 早就有了，所以只搬 Qt。分支本身沒有刪，使用者確認後可以刪。
+- `inspectr_launcher.py`：新增 `QT_MODULES`、`is_qt_binding_problem()`（qtpy 的 `QtBindingsNotFoundError` 或訊息
+  「No Qt bindings could be found」）、`qt_package_for_plottr(requirements=None)`（看 plottr 的相依決定 PyQt5 / PySide6 / …，
+  只在 extra 裡的不算，沒寫就用 PyQt5；參數是為了測試）、`handle_missing_qt()`（沒裝 → 問要不要裝；裝了卻載入失敗 →
+  問要不要 `--force-reinstall`；按「否」顯示指令；`INSPECTR_PIP_ROUND` 防止無限重裝）。
+- `report_startup_error()`：Qt 問題排在最前面（qtpy 的錯誤是 ImportError，不是 ModuleNotFoundError，也不含「DLL load failed」）；
+  沒修好就照舊 `offer_update_after_failure()` 檢查新版。和舊分支不同：舊分支在 `main()` 呼叫 `background_update_check`，
+  目前的 main 已經有 `offer_update_after_failure`，沒有搬那段。
+- 新增 `tests/test_startup_errors.py`（16 個）：判斷 Qt 問題、選 Qt 套件、問了才裝、按否不裝、重裝、裝失敗不重開、不會無限重裝、
+  啟動錯誤導到 Qt 處理。
+- 版本號 1.5.4（`tools/versions.py`）、`CHANGELOG.md`、README、`docs/使用說明.txt`、`docs/README.md`、`CLAUDE.md` / `AGENTS.md`
+  （會改動環境的功能多了 Qt）。
+- 還沒做：沒有在真的「pip 裝 plottr、沒有 Qt」的環境實際開過 Inspectr（雲端測試只測函式）。
+
 ## 2026-12-07 加入 docs/worklog.md（版本號不變：v1.5.3）
 
 - 新增 `docs/worklog.md`（這份），規則和 Magic Tool 一樣；`CLAUDE.md`、`AGENTS.md` 固定規則第一條：
@@ -14,10 +31,7 @@
 - 往回補了到目前為止每一版的紀錄（下面）。
 - `tests/test_files.py`：`docs/worklog.md` 要存在，`CLAUDE.md` 要提到它。
 - 為什麼：使用者在好幾個對話改不同的軟體，每個 repo 的對話都要看得到別的對話做過什麼。
-- **待決定：分支 `release/v1.5.1`（2026-12-04，另一個對話，commit 1883b92）還沒併入 main。**
-  內容：plottr 找不到 Qt 套件（`QtBindingsNotFoundError`，pip 裝的 plottr 不帶 Qt）時詢問安裝 PyQt5
-  （`is_qt_binding_problem`、`qt_package_for_plottr`、`handle_missing_qt`），另外兩項（macOS app、整理資料夾）main 已經有了。
-  它從 12-01 的舊版（42c85ad）分出來，不能直接合併；要的話把 Qt 那段移植到目前的 main（新版本號，會發 Release 給同事）。
+- 原本記的待決定（分支 `release/v1.5.1` 的 Qt 修正）已在 v1.5.4 移植，見最上面 v1.5.4 那段。
 
 ## 2026-12-07 收更新也等 pending 新加的雲端測試（版本號不變：v1.5.3）
 

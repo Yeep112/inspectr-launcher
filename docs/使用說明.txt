@@ -1,4 +1,4 @@
-﻿Inspectr v1.5.3 — plottr-inspectr 桌面啟動器（非官方）
+﻿Inspectr v1.5.4 — plottr-inspectr 桌面啟動器（非官方）
 =====================================================
 https://github.com/Yeep112/inspectr-launcher
 
@@ -37,6 +37,7 @@ https://github.com/Yeep112/inspectr-launcher
 
 【出問題時】
 - 會跳出視窗說明原因；缺少套件時會問你要不要直接安裝。
+- 「No Qt bindings could be found」（plottr 找不到 Qt 圖形介面套件）：會問你要不要安裝 PyQt5，裝好自動重新開啟。
 - 「DLL load failed while importing ...（找不到指定的模組）」：
   Inspectr 會找出缺少哪個 DLL，並提供自動修復：
     · 缺 Microsoft Visual C++ 執行階段 → 打開微軟官方下載，裝好 vc_redist.x64.exe 再開一次

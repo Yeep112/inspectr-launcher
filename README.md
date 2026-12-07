@@ -22,6 +22,8 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
 - `DLL load failed while importing ...` (e.g. matplotlib `ft2font`): finds the missing DLL and
   offers a fix — the Microsoft Visual C++ runtime download, or a one-click reinstall of the
   broken package (conda or pip). A failed start also checks for a newer Inspectr.
+- `No Qt bindings could be found` (plottr installed with pip comes without Qt): offers to install
+  PyQt5 (or the Qt package plottr asks for), or to reinstall it when it is installed but broken.
 - Error log: `%LOCALAPPDATA%\Inspectr\inspectr_error.log`
 - **Updates itself** from this repository's latest GitHub Release (auto / ask / off)
 - **One-click install** of missing packages (plottr, pyvisa, …) into the chosen environment
@@ -120,7 +122,7 @@ plottr-inspectr 的 Windows 桌面啟動器（**非官方**，不包含 plottr�
 - 開始功能表 / 桌面 / 工作列點 Inspectr；把 `.db` 拖到圖示上或右鍵「傳送到」直接開啟。
 - 設定（環境、套件、更新、雙擊 .db 開啟）：開始功能表「Inspectr 設定」；快速換環境：按住 Shift 開啟。
 - 自動更新：每天最多檢查一次 GitHub 最新版本，預設自動下載安裝（下次開啟生效），可改成「先詢問」或「不檢查」。
-- 缺少套件（plottr、pyvisa…）時會詢問並一鍵安裝。
+- 缺少套件（plottr、pyvisa…）時會詢問並一鍵安裝；plottr 找不到 Qt 套件（No Qt bindings could be found）時會詢問安裝 PyQt5。
 - 雙擊 .db 開啟：在設定勾選後，依提示在 Windows 確認一次（右鍵 .db →「開啟檔案」→「選擇其他應用程式」→ Inspectr →「一律」）。
 - 錯誤紀錄：`%LOCALAPPDATA%\Inspectr\inspectr_error.log`；即時訊息：`Inspectr_debug.bat`。
 - 出現「DLL load failed while importing ft2font」等錯誤：會找出缺少的 DLL，

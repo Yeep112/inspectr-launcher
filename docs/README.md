@@ -49,7 +49,7 @@
 - 設定視窗：開始功能表「Inspectr 設定」或 `Inspectr.exe --settings`。
 - 自動更新：每天最多檢查一次 GitHub 最新的 Release（自動／先詢問／關閉），下次開啟生效；
   只接受 `https://github.com` 的下載，失敗會還原。
-- 會改動環境的功能：缺少套件時詢問並用 pip 安裝；啟動時出現 `DLL load failed` 時，詢問後用 conda / pip 重新安裝壞掉的套件（例如 matplotlib、libraqm）。都會先詢問。
+- 會改動環境的功能：缺少套件時詢問並用 pip 安裝；plottr 找不到 Qt 套件時詢問安裝 PyQt5；啟動時出現 `DLL load failed` 時，詢問後用 conda / pip 重新安裝壞掉的套件（例如 matplotlib、libraqm）。都會先詢問。
 
 ## 測試
 
@@ -76,6 +76,7 @@ python -m pytest -q -rs tests
 | 狀況 | 原因與處理 |
 |---|---|
 | `DLL load failed while importing ft2font`（或其他 DLL） | `handle_dll_load_error()` 會從 .pyd 的匯入表找出缺少的 DLL：缺 Visual C++ 執行階段就打開微軟官方下載；其他情況依序試 conda 補裝提供那個 DLL 的套件 → conda 重裝原套件 → pip 重裝（鎖定原版本）。細節記在 `inspectr_error.log` 的「DLL load diagnosis」。 |
+| `No Qt bindings could be found` | plottr 用 pip 裝時不帶 Qt。`handle_missing_qt()` 照 plottr 的相依（`qt_package_for_plottr()`，沒寫就用 PyQt5）詢問安裝；已經裝了卻載入失敗就詢問 `--force-reinstall`。 |
 | 工作列或開始功能表的圖示變成空白 | 資料夾搬走後，捷徑的圖示路徑還指向舊位置。開一次新位置的 `Inspectr.exe`，`repair_links()` 會自動修正捷徑（含工作列釘選）；還是空白就登出再登入。 |
 | 搬了資料夾 | 開一次新位置的 `Inspectr.exe`：原本登記的 exe 不在了，會自動在新位置重建捷徑與「應用程式」登記。 |
 | 開起來用到不對的環境 | 按住 Shift 開啟重選；或檢查 `settings.ini` 的環境路徑，以及上面「啟動器用的是哪個環境」。 |
