@@ -44,6 +44,8 @@ def test_the_ai_rules_exist_and_agents_md_matches_claude_md(root):
     assert (root / "AGENTS.md").read_text(encoding="utf-8") == claude
     assert "pending" in claude and "Python 3.9" in claude
     assert (root / "docs" / "README.md").is_file()
+    # every chat working on this repo reads and updates the development log
+    assert (root / "docs" / "worklog.md").is_file() and "docs/worklog.md" in claude
 
 
 def test_every_cloud_test_the_receiver_waits_for_is_in_the_workflow(root, config):

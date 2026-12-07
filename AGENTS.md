@@ -1,7 +1,7 @@
 # inspectr-launcher：給 AI 的工作規則
 
 這份給在這個 repo 工作的 AI 讀（Claude 讀 `CLAUDE.md`，其他 AI 工具讀 `AGENTS.md`）。兩份內容完全相同，
-改的時候兩份一起改：`tests/test_files.py` 會檢查。架構、環境與常見問題在 [docs/README.md](docs/README.md)；
+改的時候兩份一起改：`tests/test_files.py` 會檢查。開發紀錄在 [docs/worklog.md](docs/worklog.md)；架構、環境與常見問題在 [docs/README.md](docs/README.md)；
 發佈的操作步驟在 [發佈與更新.md](發佈與更新.md)。
 
 ## 這是什麼
@@ -9,6 +9,8 @@
 把 plottr 的 `plottr-inspectr`（QCoDeS 資料庫檢視器）做成 Windows / macOS 桌面程式：雙擊開啟、自己的圖示、把 `.db` 拖進去開。不包含 plottr，只啟動使用者環境裡已安裝的 plottr。
 
 ## 固定規則（Yeep 的每個軟體都一樣）
+
+- **開始改之前先讀 `docs/worklog.md`**（開發紀錄），再看 GitHub 上 `pending` 和 `claude/*` 分支有沒有還沒發佈的工作，新的工作接在它們後面；改完把這次改了什麼、改哪些檔案、為什麼、還沒做完的記進 `docs/worklog.md`，讓其他對話看得到。
 
 - 回覆用繁體中文、條列；技術名詞可以保留英文。每次回答最後附上「目前版本可改進的地方」。
 - 使用者說「開始」或「給更新版」之前，只討論、不產生檔案。

@@ -1,7 +1,7 @@
 # Inspectr：開發與維護說明
 
 給維護這個 repo 的人（和 AI）看。使用者怎麼安裝、怎麼用，看 [README.md](../README.md) 與
-[使用說明.txt](使用說明.txt)；發佈的操作步驟看 [發佈與更新.md](../發佈與更新.md)；AI 的工作規則看 [CLAUDE.md](../CLAUDE.md)。
+[使用說明.txt](使用說明.txt)；發佈的操作步驟看 [發佈與更新.md](../發佈與更新.md)；AI 的工作規則看 [CLAUDE.md](../CLAUDE.md)；每次改了什麼、還沒做完的，看 [worklog.md](worklog.md)（改之前先讀、改完要記）。
 
 ## 架構
 
