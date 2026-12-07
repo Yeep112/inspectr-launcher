@@ -26,7 +26,7 @@ def git(cwd, *args, check=True):
 
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    path.write_bytes(text.encode("utf-8"))            # always "\n" (write_text(newline=) needs Python 3.10)
 
 
 def app_py(version):
@@ -207,7 +207,7 @@ def test_a_rejected_push_leaves_github_and_the_folder_as_they_were(world):
     main = world.remote("refs/heads/main")
     head = git(world.pc, "rev-parse", "HEAD")
     hook = world.origin / "hooks" / "pre-receive"
-    hook.write_text("#!/bin/sh\necho no >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.write_bytes(b"#!/bin/sh\necho no >&2\nexit 1\n")
     hook.chmod(0o755)
     res = world.receive()
     assert res["state"] == "push_failed" and res["code"] == 1, res["out"]

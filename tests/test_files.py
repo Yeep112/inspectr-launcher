@@ -1,5 +1,9 @@
 """Files that Windows reads in a particular way stay in that form."""
+import os
 import py_compile
+import zipfile
+
+import pytest
 
 
 def test_bat_files_are_plain_ascii_with_windows_line_endings(root):
@@ -32,3 +36,26 @@ def test_python_files_compile(root, tmp_path):
 def test_the_user_guide_keeps_its_bom_for_notepad(root):
     for txt in root.glob("docs/*.txt"):
         assert txt.read_bytes().startswith(b"\xef\xbb\xbf"), txt.name
+
+
+def test_the_ai_rules_exist_and_agents_md_matches_claude_md(root):
+    # CLAUDE.md (Claude) and AGENTS.md (other AI tools) carry the same rules; docs/README.md is the maintainer guide
+    claude = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    assert (root / "AGENTS.md").read_text(encoding="utf-8") == claude
+    assert "pending" in claude and "Python 3.9" in claude
+    assert (root / "docs" / "README.md").is_file()
+
+
+def test_every_cloud_test_the_receiver_waits_for_is_in_the_workflow(root, config):
+    workflow = (root / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    assert "test-windows-py39" in config["checks"]                     # the measurement PCs run Python 3.9
+    for check in config["checks"]:
+        assert f"    name: {check}\n" in workflow, check
+    assert 'python-version: "3.9"' in workflow
+
+
+@pytest.mark.skipif(not os.environ.get("PACKAGE_ZIP"), reason="CI only: the zip that will be published")
+def test_the_zip_has_no_developer_documents():
+    names = [n.replace("\\", "/").rsplit("/", 1)[-1] for n in zipfile.ZipFile(os.environ["PACKAGE_ZIP"]).namelist()]
+    for dev_file in ("CLAUDE.md", "AGENTS.md", "README.md"):
+        assert dev_file not in names, dev_file

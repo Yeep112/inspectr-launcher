@@ -9,6 +9,7 @@
   "mac_executable": "Inspectr",
   "checks": [
     "test-windows",
+    "test-windows-py39",
     "test-macos"
   ],
   "assets": [

@@ -142,7 +142,7 @@ function Get-CheckRuns([string]$Commit) {
 }
 
 # 平常要跑多久（分鐘）：這一版已經跑完過的就用實際時間，沒有才用這個
-$TypicalMinutes = @{ 'test-windows' = 4.0; 'test-macos' = 1.0 }
+$TypicalMinutes = @{ 'test-windows' = 4.0; 'test-windows-py39' = 4.0; 'test-macos' = 1.0 }
 
 function To-Utc($Value) {
     # GitHub 的時間（2026-12-06T09:20:41Z）；PowerShell 7 會先轉成 DateTime，5.1 是字串

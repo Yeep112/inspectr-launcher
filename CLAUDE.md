@@ -1,0 +1,61 @@
+# inspectr-launcher：給 AI 的工作規則
+
+這份給在這個 repo 工作的 AI 讀（Claude 讀 `CLAUDE.md`，其他 AI 工具讀 `AGENTS.md`）。兩份內容完全相同，
+改的時候兩份一起改：`tests/test_files.py` 會檢查。架構、環境與常見問題在 [docs/README.md](docs/README.md)；
+發佈的操作步驟在 [發佈與更新.md](發佈與更新.md)。
+
+## 這是什麼
+
+把 plottr 的 `plottr-inspectr`（QCoDeS 資料庫檢視器）做成 Windows / macOS 桌面程式：雙擊開啟、自己的圖示、把 `.db` 拖進去開。不包含 plottr，只啟動使用者環境裡已安裝的 plottr。
+
+## 固定規則（Yeep 的每個軟體都一樣）
+
+- 回覆用繁體中文、條列；技術名詞可以保留英文。每次回答最後附上「目前版本可改進的地方」。
+- 使用者說「開始」或「給更新版」之前，只討論、不產生檔案。
+- 發佈前一定要實際測試；測試沒過不交付。介面切換不能卡頓、縮放不能跑版。
+- 設定檔、token、密碼存在 `%LOCALAPPDATA%`（Mac：`~/Library/Application Support`），不放程式資料夾、
+  不寫進程式碼。表格網址、儀器或冷凍機的 IP 也不寫死。
+- 真實量測資料（`.db`）不進 repo；自我測試只用合成資料。
+- 任何要付費的東西（軟體、服務、方案）先問使用者，以免費的做法為主。
+
+## 發佈流程：pending → 收更新.bat
+
+1. 從最新的 `origin/main` 開始改。版本號以 main 為準：已經發佈過的版本號就往下一號做。
+2. 改版本號只用 `python tools/versions.py X.Y.Z`（一次改完 `tools/release.json` 列出的每一處），
+   再在 `CHANGELOG.md` 最上面加一段 `## vX.Y.Z`。
+   只改文件或內部工具、不需要讓同事更新時，可以維持原版號：收更新只會移動 main，不推 tag、不發 Release。
+3. 本機跑 `python -m pytest -q -rs tests`，全部通過再往下。
+4. 推到 `pending` 分支（必須接在最新的 `origin/main` 後面）。GitHub Actions 跑雲端測試：
+   `test-windows`、`test-macos`、`test-windows-py39`。三個都通過才算完成；沒過就修好再推，不靠重跑碰運氣。
+5. 交付時告訴使用者版本號，並提醒他雙擊 `D:\inspectr-launcher\收更新.bat`。
+   commit 第一行就是 GitHub Desktop 看到的 Summary，格式：「inspectr-launcher vX.Y.Z：<重點>」。
+6. 不直接推 main、不在 GitHub 上按 Merge、不替使用者推版本 tag 或建立 Release。
+   收更新.bat 在使用者電腦上再檢查一次雲端測試，移動 main；版本號變了才推 tag，由 `release.yml` 建立 Release。
+
+## 這個 launcher 自己的規則
+
+- 要能在 **Python 3.9** 上執行（量測電腦是 qcodes 0.38.1 + Python 3.9）。不用 3.10 以上才有的語法
+  （`match`、執行時會被求值的 `X | Y` 型別註記…）；用到新版才有的函式要有退路（例如 try/except）。
+  雲端的 `test-windows-py39` 用 Python 3.9 跑全部測試。
+- `inspectr_launcher.py` 除了啟動時 import 的 `plottr` 之外，只用 Python 標準函式庫；不新增要另外 pip 安裝的依賴。
+- 不在沒有詢問使用者的情況下安裝或更新環境裡的套件。現有的安裝功能（缺少套件時詢問並用 pip 安裝；啟動時出現 `DLL load failed` 時，詢問後用 conda / pip 重新安裝壞掉的套件（例如 matplotlib、libraqm））
+  一律先問；新功能也要照做。
+- 版本號同時出現在 Python、exe（`src/inspectr.c`、`src/inspectr.rc`）、Mac app（`macos/Inspectr`、`macos/Info.plist`）
+  與使用說明，只用 `tools/versions.py` 改，雲端測試會檢查全部一致。
+- `docs/使用說明.txt` 是給同事看的，保留 UTF-8 BOM（記事本才不會亂碼）。`.bat` 只能是 ASCII + CRLF，
+  `收更新.bat` 只能有一行指令（收更新途中資料夾會切換分支）。
+- 改到 `收更新.bat`、`tools/receive_update.ps1` 時，`tests/test_receiver.py` 必須在 Windows（Windows PowerShell 5.1）通過。
+- 打包進 zip 的只有：`Inspectr.exe`、`inspectr_launcher.py`、`inspectr.ico`、`Inspectr_debug.bat`、`LICENSE`、`docs/使用說明.txt`。
+  `CLAUDE.md`、`AGENTS.md`、`docs/README.md` 是給開發用的，不進 zip。
+- 資料約定：這個 launcher 不讀寫 `*.mtres.json` 分析結果檔，也還沒用到 `%LOCALAPPDATA%\Yeep\identity.json`
+  與 `yeep://` 網址；要用之前先和使用者確認。
+
+## 測試
+
+```
+python -m pytest -q -rs tests
+```
+
+- 只在 Windows 或 Mac 才能跑的測試會在其他系統略過（`-rs` 會列出原因）。
+- 設定 `PACKAGE_ZIP` 指向打包好的 zip，會多測一次實際安裝那個 zip（雲端測試會設定）。
+- 測試把設定和 log 放在暫存資料夾（環境變數 `INSPECTR_DATA_DIR`），不會碰到使用者真的設定。

@@ -1,8 +1,9 @@
 # 雲端測試：每次推到 pending（Claude 準備好的新版本）或 claude/* 分支時，GitHub 開真的 Windows 和 Mac：
 #   test-windows：編譯 Inspectr.exe、打包成 Inspectr-windows.zip，跑全部測試（包含把這個 zip 實際安裝一次、
 #                 用 Windows PowerShell 5.1 測收更新的每一種情況）
+#   test-windows-py39：用量測電腦的 Python 3.9 做同樣的事（只測，不保留 zip）
 #   test-macos：  做出 Inspectr.app、打包成 Inspectr-macos.zip，跑全部測試（包含實際換一次 app）
-# 收更新.bat 會先確認 test-windows、test-macos 都通過才發佈；發佈時（release.yml）用的也是這裡做出來、測過的 zip。
+# 收更新.bat 會先確認 test-windows、test-windows-py39、test-macos 都通過才發佈；發佈時（release.yml）用的也是這裡做出來、測過的 zip。
 # 從 pending 開的 Pull Request 不重跑（同一個 commit 推到 pending 時已經跑過），收更新就不用多等一次。
 name: Tests
 
@@ -51,7 +52,7 @@ jobs:
           $dest = "dist/Inspectr"
           New-Item -ItemType Directory -Force $dest | Out-Null
           Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE" $dest
-          Copy-Item docs/* $dest
+          Copy-Item docs/*.txt $dest     # 給同事的使用說明；docs/README.md 是開發用的，不進 zip
           Compress-Archive -Path $dest -DestinationPath Inspectr-windows.zip -Force
 
       - name: Tests
@@ -64,6 +65,44 @@ jobs:
           name: windows-zip
           path: Inspectr-windows.zip
           retention-days: 14
+
+  test-windows-py39:
+    name: test-windows-py39
+    if: github.event_name != 'pull_request' || github.head_ref != 'pending'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"   # 量測電腦：qcodes 0.38.1 + Python 3.9
+
+      - name: Install the C compiler (zig) and pytest
+        run: python -m pip install ziglang pytest
+
+      - name: Build Inspectr.exe
+        working-directory: src
+        run: >
+          python -m ziglang cc -target x86_64-windows-gnu -O2 -municode
+          "-Wl,--subsystem,windows" inspectr.c inspectr.rc
+          -o "../Inspectr.exe"
+          -lole32 -lshell32 -luuid -ladvapi32 -luser32
+
+      - name: Package Inspectr-windows.zip
+        shell: pwsh
+        run: |
+          $dest = "dist/Inspectr"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE" $dest
+          Copy-Item docs/*.txt $dest     # 給同事的使用說明；docs/README.md 是開發用的，不進 zip
+          Compress-Archive -Path $dest -DestinationPath Inspectr-windows.zip -Force
+
+      - name: Tests
+        env:
+          PACKAGE_ZIP: ${{ github.workspace }}\Inspectr-windows.zip
+        run: python -m pytest -q -rs tests
 
   test-macos:
     name: test-macos

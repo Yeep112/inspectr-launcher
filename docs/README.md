@@ -1,0 +1,83 @@
+# Inspectr：開發與維護說明
+
+給維護這個 repo 的人（和 AI）看。使用者怎麼安裝、怎麼用，看 [README.md](../README.md) 與
+[使用說明.txt](使用說明.txt)；發佈的操作步驟看 [發佈與更新.md](../發佈與更新.md)；AI 的工作規則看 [CLAUDE.md](../CLAUDE.md)。
+
+## 架構
+
+`Inspectr.exe` 找到環境 → 像 `conda activate` 一樣設定 PATH 與 DLL 搜尋 → 用 `pythonw.exe` 執行 `inspectr_launcher.py` → import plottr，開出 plottr-inspectr 視窗。
+
+| 部分 | 檔案 | 做什麼 |
+|---|---|---|
+| Windows 啟動器 | `src/inspectr.c`、`src/inspectr.rc` | 找環境、建立與修復捷徑、登記到「應用程式」、啟動 Python；用 zig 編譯成 `Inspectr.exe` |
+| 主程式 | `inspectr_launcher.py` | 啟動流程、錯誤處理、設定視窗（tkinter）、自動更新 |
+| macOS app | `macos/Inspectr`、`macos/Info.plist`、`macos/make_app.py` | 做出 `Inspectr.app` 與 `Inspectr-macos.zip` |
+| 版本號 | `tools/versions.py`、`tools/release.json` | 列出、修改、檢查每一處版本號；產生 Release 說明 |
+| 收更新 | `收更新.bat`、`tools/receive_update.ps1` | 在使用者電腦上收下 `pending`：確認雲端測試、移動 main、需要時推 tag |
+| 雲端測試 | `.github/workflows/test.yml` | 推到 `pending` 時在 Windows（Python 3.12 與 3.9）和 Mac 上打包並跑全部測試 |
+| 發佈 | `.github/workflows/release.yml` | 收到版本 tag 時，用測過的 zip 建立 GitHub Release |
+| 測試 | `tests/` | pytest：版本號、自動更新、收更新的每一種情況、檔案格式 |
+
+## 需要的環境
+
+- 一個 conda 或一般 Python 環境，裡面要有 `plottr`（`plottr` 會一起帶入 qcodes、matplotlib、PyQt）。
+- Python 3.9 以上。量測電腦是 Python 3.9 + qcodes 0.38.1，所以程式必須能在 3.9 執行。
+- 實驗室慣例的環境名稱是 `qcodes`（例如 `E:\Anaconda\envs\qcodes`）。
+
+## 啟動器用的是哪個環境
+
+1. `%LOCALAPPDATA%\Inspectr\settings.ini` 裡存過、而且仍然有效的環境，就用它。
+2. 沒有的話，從 conda 的 `environments.txt`、`CONDA_EXE`、登錄檔、`PATH` 和常見安裝位置收集候選，
+   只留下裝了 `plottr` 的環境：
+   - 只有一個：直接用。
+   - 有好幾個，而且其中剛好一個叫 `qcodes`：用 `qcodes`。
+   - 其他情況：逐一詢問，或讓使用者自己選資料夾。
+3. 選好的環境存回 `settings.ini`，每台電腦各自記住。按住 Shift 開啟（或 `--choose-env`）可以重選。
+
+注意：Python 除了環境本身的 `site-packages`，也會讀**目前登入的 Windows 使用者**的個人套件目錄
+（`%APPDATA%\Python\Python3X\site-packages`），而且個人目錄裡的同名套件優先。所以同一個環境，
+換一個 Windows 帳號開，可能用到不同版本的 qcodes。要確認實際載入的是哪一套：
+
+```
+"<環境資料夾>\python.exe" -c "import qcodes, sys; print(qcodes.__version__, qcodes.__file__, sys.version)"
+```
+
+## 設定、紀錄與更新
+
+- 設定與紀錄：`%LOCALAPPDATA%\Inspectr\`（`settings.ini`、`inspectr_error.log`）；Mac 是 `~/Library/Application Support/Inspectr/`。
+- 看即時錯誤：雙擊 `Inspectr_debug.bat`。
+- 設定視窗：開始功能表「Inspectr 設定」或 `Inspectr.exe --settings`。
+- 自動更新：每天最多檢查一次 GitHub 最新的 Release（自動／先詢問／關閉），下次開啟生效；
+  只接受 `https://github.com` 的下載，失敗會還原。
+- 會改動環境的功能：缺少套件時詢問並用 pip 安裝；啟動時出現 `DLL load failed` 時，詢問後用 conda / pip 重新安裝壞掉的套件（例如 matplotlib、libraqm）。都會先詢問。
+
+## 測試
+
+```
+python -m pytest -q -rs tests
+```
+
+雲端測試（推到 `pending` 時自動執行，收更新.bat 會等三個都通過）：
+
+| 名稱 | 平台 | 內容 |
+|---|---|---|
+| `test-windows` | Windows、Python 3.12 | 編譯 `Inspectr.exe`、打包 `Inspectr-windows.zip`、全部測試（含實際安裝 zip、收更新） |
+| `test-macos` | macOS、Python 3.12 | 做出 `Inspectr.app`、打包 `Inspectr-macos.zip`、全部測試（含實際換一次 app） |
+| `test-windows-py39` | Windows、Python 3.9 | 用量測電腦的 Python 版本跑全部測試 |
+
+## 發佈
+
+步驟在 [發佈與更新.md](../發佈與更新.md)。簡短版：改好並測過後推到 `pending` → 雲端測試全過 →
+在 `D:\inspectr-launcher` 雙擊 `收更新.bat`。版本號變了，收更新會推 `vX.Y.Z` tag，`release.yml` 建立 Release，
+同事的 Inspectr 會自動更新；版本號沒變，就只更新 GitHub 上的 main。
+
+## 常見問題
+
+| 狀況 | 原因與處理 |
+|---|---|
+| `DLL load failed while importing ft2font`（或其他 DLL） | `handle_dll_load_error()` 會從 .pyd 的匯入表找出缺少的 DLL：缺 Visual C++ 執行階段就打開微軟官方下載；其他情況依序試 conda 補裝提供那個 DLL 的套件 → conda 重裝原套件 → pip 重裝（鎖定原版本）。細節記在 `inspectr_error.log` 的「DLL load diagnosis」。 |
+| 工作列或開始功能表的圖示變成空白 | 資料夾搬走後，捷徑的圖示路徑還指向舊位置。開一次新位置的 `Inspectr.exe`，`repair_links()` 會自動修正捷徑（含工作列釘選）；還是空白就登出再登入。 |
+| 搬了資料夾 | 開一次新位置的 `Inspectr.exe`：原本登記的 exe 不在了，會自動在新位置重建捷徑與「應用程式」登記。 |
+| 開起來用到不對的環境 | 按住 Shift 開啟重選；或檢查 `settings.ini` 的環境路徑，以及上面「啟動器用的是哪個環境」。 |
+| 雲端測試說版本號不一致 | 有地方的版本號沒改到：用 `python tools/versions.py` 列出，`python tools/versions.py X.Y.Z` 一次改齊。 |
+| 收更新停下來 | 看 [發佈與更新.md](../發佈與更新.md) 的「出問題時」。 |
