@@ -15,7 +15,8 @@
 
 ## 2026-12-12 v1.5.5 整合第 1 階段：「正在啟動」小視窗、共用規則（主對話的整合任務）
 
-- 佔號：`claim/v1.5.5`（2026-12-12 11:56 UTC 開工，推上 pending 後刪掉）。
+- 佔號：`claim/v1.5.5`（2026-12-12 11:56 UTC 開工）。推上 pending 後要刪，但 Claude 的環境刪不了 GitHub 上的分支（`git push --delete` 和 API 都被擋），請使用者在 GitHub 的 Branches 頁刪掉 `claim/v1.5.5`（`release/v1.5.1` 也還在、也可以刪）；之後的對話看到它還在、而 pending／main 已經是 v1.5.5 以上，就當作沒人佔。
+- 雲端測試（test-windows、test-windows-py39、test-macos）第一次就全過（commit 5c0d853）。
 - **「正在啟動」小視窗（Windows）**：以前 import plottr / qcodes / Qt 的那幾秒（第一次或硬碟慢時更久）什麼都沒有。
   `inspectr_launcher.py` 新增 `start_splash()` / `stop_splash()` / `run_splash()` / `splash_command()` / `windowless_python()`：
   另開子行程 `pythonw inspectr_launcher.py --inspectr-splash <秒數>`（Tk，標準函式庫）顯示「正在啟動 Inspectr…」＋進度條；
