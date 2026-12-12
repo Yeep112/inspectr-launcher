@@ -3,6 +3,10 @@
 每一版改了什麼，最新的放最上面。發佈時（收更新.bat → GitHub Actions）最新一段會變成 GitHub Release 的說明，
 同事收到更新時看到的就是這段。格式：「## vX.Y.Z」標題，下面條列。
 
+## v1.5.5
+
+- 開啟時先出現「正在啟動 Inspectr…」小視窗，Inspectr 視窗出現時自己關掉（以前載入 plottr 的那幾秒什麼都看不到，容易以為沒反應又多按幾次）
+
 ## v1.5.4
 
 - plottr 找不到 Qt 圖形介面套件時（用 pip 安裝的 plottr 不會附帶 Qt），會詢問要不要安裝 PyQt5（或 plottr 指定的 Qt 套件），裝好自動重新開啟

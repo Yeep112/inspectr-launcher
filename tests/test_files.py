@@ -66,3 +66,12 @@ def test_the_zip_has_no_developer_documents():
 def test_the_release_never_publishes_empty_notes(root):
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert 'tr -d \'[:space:]\' < notes.md' in workflow and "exit 1" in workflow
+
+
+def test_the_shared_rules_are_written_down(root):
+    claude = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "游標放在文字最後" in claude                     # 2026-12-11: cursor at the end of text boxes
+    assert "點整列都可以" in claude                         # 2026-12-11: expand / collapse rows
+    assert "## 好幾個對話同時更新" in claude and "claim/" in claude
+    worklog = (root / "docs" / "worklog.md").read_text(encoding="utf-8")
+    assert "## 進行中" in worklog.split("\n## 20", 1)[0]      # the "in progress" section stays on top

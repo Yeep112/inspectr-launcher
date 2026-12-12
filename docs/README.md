@@ -6,6 +6,7 @@
 ## 架構
 
 `Inspectr.exe` 找到環境 → 像 `conda activate` 一樣設定 PATH 與 DLL 搜尋 → 用 `pythonw.exe` 執行 `inspectr_launcher.py` → import plottr，開出 plottr-inspectr 視窗。
+Windows 上 import plottr / qcodes / Qt 要等的那幾秒，`start_splash()` 另開一個子行程（`inspectr_launcher.py --inspectr-splash`）顯示「正在啟動…」小視窗（Tk）：超過 0.5 秒才出現；第一個 Inspectr 視窗的 Show 事件（`use_inspectr_identity()` 的 WindowTagger）、QApplication 建好 3 秒後、啟動錯誤（`report_startup_error()`）、或主行程結束（子行程的 stdin 斷掉）就關，最多 120 秒。plottr 還是在主行程的主執行緒 import，啟動流程沒變。
 
 | 部分 | 檔案 | 做什麼 |
 |---|---|---|
@@ -16,7 +17,7 @@
 | 收更新 | `收更新.bat`、`tools/receive_update.ps1` | 在使用者電腦上收下 `pending`：確認雲端測試、移動 main、需要時推 tag |
 | 雲端測試 | `.github/workflows/test.yml` | 推到 `pending` 時在 Windows（Python 3.12 與 3.9）和 Mac 上打包並跑全部測試 |
 | 發佈 | `.github/workflows/release.yml` | 收到版本 tag 時，用測過的 zip 建立 GitHub Release |
-| 測試 | `tests/` | pytest：版本號、自動更新、收更新的每一種情況、檔案格式 |
+| 測試 | `tests/` | pytest：版本號、自動更新、收更新的每一種情況、檔案格式；`tests/test_gui.py` 開真的「正在啟動」小視窗（Linux 用 `xvfb-run -a`，沒有顯示器就略過） |
 
 ## 需要的環境
 

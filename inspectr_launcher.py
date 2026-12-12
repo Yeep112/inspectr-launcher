@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.5.4  (Windows + macOS)
+"""Inspectr launcher v1.5.5  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -832,6 +832,7 @@ def offer_update_after_failure():
 
 # ================================================================ errors
 def report_startup_error(exc):
+    stop_splash()                      # the "starting" window must not cover the questions below
     path = log_exception("startup error", type(exc), exc, exc.__traceback__)
     if is_qt_binding_problem(exc):
         if not handle_missing_qt():
@@ -853,6 +854,7 @@ def report_startup_error(exc):
 
 def report_runtime_error(exc_type, exc, tb, where="runtime error"):
     global _popups_shown
+    stop_splash()
     path = log_exception(where, exc_type, exc, tb)
     if _popups_shown >= MAX_POPUPS:
         return
@@ -1457,6 +1459,7 @@ def use_inspectr_identity():
                         if isinstance(obj, QtWidgets.QMainWindow) and id(obj) not in self.menus:
                             self.menus.add(id(obj))
                             add_inspectr_menu(obj)
+                        stop_splash()           # the first Inspectr window replaces "starting"
                         if IS_WINDOWS:
                             hwnd = int(obj.winId())
                             if hwnd not in self.done:
@@ -1475,12 +1478,13 @@ def use_inspectr_identity():
                     self.setApplicationName("Inspectr")
                     self._inspectr_tagger = WindowTagger()
                     self.installEventFilter(self._inspectr_tagger)
+                    QtCore.QTimer.singleShot(3000, stop_splash)   # in case no window event arrives
                 except Exception:
                     pass
 
         QtWidgets.QApplication = InspectrApplication
     except Exception:
-        pass
+        stop_splash()
 
 
 def add_inspectr_menu(window):
@@ -1497,6 +1501,125 @@ def add_inspectr_menu(window):
         log_text("could not add Inspectr menu", repr(exc))
 
 
+# ================================================================ startup window (Windows)
+# Importing plottr / qcodes / Qt takes several seconds (much longer on a first start or a slow
+# disk) and nothing shows meanwhile. A small "starting" window shows in a separate process, so
+# this one starts exactly as before (plottr is still imported in the main thread). It appears
+# only if the start takes longer than SPLASH_DELAY, and closes when the first Inspectr window
+# shows (stop_splash()), on a startup error, or when this process ends (its stdin closes).
+SPLASH_ARG = "--inspectr-splash"
+SPLASH_TEXT = "正在啟動 Inspectr…"
+SPLASH_DELAY = 0.5                  # seconds before the window appears
+SPLASH_LIFETIME = 120
+_splash = None
+
+
+def windowless_python():
+    exe = sys.executable
+    if IS_WINDOWS and os.path.basename(exe).lower() == "python.exe":
+        candidate = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        if os.path.exists(candidate):
+            return candidate
+    return exe
+
+
+def splash_command(lifetime=SPLASH_LIFETIME):
+    return [windowless_python(), os.path.abspath(__file__), SPLASH_ARG, str(lifetime)]
+
+
+def start_splash(force=False):
+    """Show the "starting" window (Windows only, unless force)."""
+    global _splash
+    if _splash is not None:
+        return _splash
+    if not force and (not IS_WINDOWS or os.environ.get("INSPECTR_NO_SPLASH")):
+        return None
+    kwargs = {"stdin": subprocess.PIPE, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if IS_WINDOWS:
+        kwargs["creationflags"] = 0x08000000          # CREATE_NO_WINDOW
+    try:
+        _splash = subprocess.Popen(splash_command(), **kwargs)
+    except OSError as exc:
+        log_text("startup window failed", repr(exc))
+        _splash = None
+    return _splash
+
+
+def stop_splash():
+    """Close the "starting" window (no-op when there is none)."""
+    global _splash
+    process, _splash = _splash, None
+    if process is None:
+        return
+    try:
+        process.stdin.close()
+    except Exception:
+        pass
+    try:
+        process.wait(timeout=1.5)
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+
+
+def run_splash(lifetime=SPLASH_LIFETIME):
+    """The "starting" window itself (child process): stays until stdin closes or `lifetime` s."""
+    done = threading.Event()
+
+    def watch_launcher():
+        try:
+            while os.read(0, 1024):
+                pass
+        except OSError:
+            pass
+        done.set()
+
+    threading.Thread(target=watch_launcher, daemon=True).start()
+    if done.wait(SPLASH_DELAY):
+        return 0                       # fast start: no window at all
+    import tkinter as tk
+    from tkinter import ttk
+    set_app_identity()
+    root = tk.Tk()
+    root.title(APP_TITLE)
+    root.resizable(False, False)
+    try:
+        root.iconbitmap(default=ICON)
+    except Exception:
+        pass
+    frame = ttk.Frame(root, padding=18)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text=SPLASH_TEXT, font=("Segoe UI", 11)).pack(anchor="w")
+    ttk.Label(frame, text="第一次開啟可能要等十幾秒，Inspectr 視窗出現時這個會自己關掉。",
+              foreground="#666666").pack(anchor="w", pady=(4, 10))
+    bar = ttk.Progressbar(frame, mode="indeterminate", length=300)
+    bar.pack(fill="x")
+    bar.start(15)
+    root.update_idletasks()
+    width, height = root.winfo_reqwidth(), root.winfo_reqheight()
+    root.geometry(f"+{max(0, (root.winfo_screenwidth() - width) // 2)}"
+                  f"+{max(0, (root.winfo_screenheight() - height) // 3)}")
+    if IS_WINDOWS:
+        try:
+            tag_window(int(root.wm_frame(), 16))
+        except Exception:
+            pass
+    deadline = time.time() + lifetime
+
+    def poll():
+        if done.is_set() or time.time() > deadline:
+            root.destroy()
+            return
+        root.after(100, poll)
+
+    root.after(100, poll)
+    root.after(50, lambda: print("shown", flush=True) if sys.stdout else None)
+    root.mainloop()
+    return 0
+
+
 # ================================================================ main
 def main():
     sys.argv[0] = "plottr-inspectr"
@@ -1511,6 +1634,7 @@ def main():
             install_error_hooks()
             run_settings_dialog()
             return 0
+        start_splash()                 # Windows: "starting" window while plottr / Qt load
         from plottr.apps.inspectr import script
         use_inspectr_identity()
         install_error_hooks()
@@ -1523,6 +1647,8 @@ def main():
     except BaseException as exc:      # noqa: BLE001 - every startup error must be reported
         report_startup_error(exc)
         return 1
+    finally:
+        stop_splash()
     return 0
 
 
@@ -1536,6 +1662,8 @@ def import_check(module_name):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--inspectr-import-check":
         sys.exit(import_check(sys.argv[2]))
+    if len(sys.argv) >= 2 and sys.argv[1] == SPLASH_ARG:          # the "starting" window
+        sys.exit(run_splash(float(sys.argv[2]) if len(sys.argv) > 2 else SPLASH_LIFETIME))
     code = 1
     try:
         code = main()

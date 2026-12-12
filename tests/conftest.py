@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 
@@ -12,7 +13,8 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIG = json.loads((ROOT / "tools" / "release.json").read_text(encoding="utf-8"))
 
-os.environ[CONFIG["data_dir_env"]] = tempfile.mkdtemp(prefix="launcher_test_data_")
+DATA_DIR = tempfile.mkdtemp(prefix="launcher_test_data_")
+os.environ[CONFIG["data_dir_env"]] = DATA_DIR
 sys.path.insert(0, str(ROOT / "tools"))
 
 
@@ -40,3 +42,8 @@ def config():
 @pytest.fixture
 def root():
     return ROOT
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Test data is temporary: remove the data folder once the run ends, passed or not."""
+    shutil.rmtree(DATA_DIR, ignore_errors=True)

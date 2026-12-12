@@ -1,4 +1,4 @@
-﻿Inspectr v1.5.4 — plottr-inspectr 桌面啟動器（非官方）
+﻿Inspectr v1.5.5 — plottr-inspectr 桌面啟動器（非官方）
 =====================================================
 https://github.com/Yeep112/inspectr-launcher
 
@@ -21,6 +21,7 @@ https://github.com/Yeep112/inspectr-launcher
 
 【使用】
 - 開始功能表 / 桌面 / 工作列 點 Inspectr 開啟。
+  要等幾秒時會先出現「正在啟動 Inspectr…」小視窗，Inspectr 視窗出現時自己關掉。
 - 帶 .db 開啟：把 .db 拖到 Inspectr 圖示上，或 .db 右鍵 → 傳送到 → Inspectr。
 - 釘選：開始功能表搜尋 Inspectr → 右鍵 → 釘選到工作列。
 

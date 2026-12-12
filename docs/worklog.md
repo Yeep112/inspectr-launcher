@@ -7,6 +7,34 @@
 
 ---
 
+## 進行中
+
+開工時在這裡寫一行：誰（哪個對話／主題）、佔了哪個版本（同時推 `claim/<版本>` 分支）、正在改哪些檔案、開始時間；推上 `pending` 後移掉。
+
+（目前沒有）
+
+## 2026-12-12 v1.5.5 整合第 1 階段：「正在啟動」小視窗、共用規則（主對話的整合任務）
+
+- 佔號：`claim/v1.5.5`（2026-12-12 11:56 UTC 開工，推上 pending 後刪掉）。
+- **「正在啟動」小視窗（Windows）**：以前 import plottr / qcodes / Qt 的那幾秒（第一次或硬碟慢時更久）什麼都沒有。
+  `inspectr_launcher.py` 新增 `start_splash()` / `stop_splash()` / `run_splash()` / `splash_command()` / `windowless_python()`：
+  另開子行程 `pythonw inspectr_launcher.py --inspectr-splash <秒數>`（Tk，標準函式庫）顯示「正在啟動 Inspectr…」＋進度條；
+  超過 0.5 秒（`SPLASH_DELAY`）才出現。關掉的時機：第一個 Inspectr 視窗的 Show 事件（`use_inspectr_identity()` 的 WindowTagger）、
+  QApplication 建好後 3 秒（`QTimer.singleShot`，保險）、`report_startup_error()` / `report_runtime_error()` 開頭（才不會蓋住要問使用者的訊息框）、
+  `main()` 的 finally、主行程結束（子行程的 stdin 斷掉），最多 `SPLASH_LIFETIME` 120 秒。設定模式（`--inspectr-settings`）和 macOS 不開；`INSPECTR_NO_SPLASH` 可關。
+  為什麼用子行程：plottr 要在主行程的主執行緒 import（Qt / DLL 搜尋），用執行緒風險大；子行程讓主行程的啟動流程完全不變。做法和 notebook-launcher v1.2.2 相同，第 3 階段合併成 Yeep Hub 時共用。
+- **設定視窗在 1366×768、125% 時「關閉」跑到螢幕外**：這邊的設定視窗是 plottr 的 Qt（`run_settings_dialog()`），雲端測試和這次的環境都沒有 Qt / plottr，
+  沒辦法實際開來測，**這次沒做**。做法：各 group 放進 `QScrollArea`（`setWidgetResizable(True)`），「關閉」那列留在外面的版面最下面，
+  `dialog.resize()` 高度不超過 `QApplication.primaryScreen().availableGeometry()`。要測得先在 CI 裝 PyQt5（要問使用者）。
+- **游標放最後（使用者 2026-12-11 規則）**：這個 launcher 自己沒有文字輸入框（設定視窗只有下拉選單、勾選框、按鈕；plottr 的視窗不是我們的），沒有要改的；
+  規則寫進 CLAUDE.md，以後加 `QLineEdit` 時照做。「展開／收起」：沒有，略過。
+- `CLAUDE.md` / `AGENTS.md`：固定規則加「游標放最後」「展開／收起點整列」「測試暫存資料用完就刪」；加「好幾個對話同時更新」整節；測試段落加 GUI 測試說明。這份 worklog 最上面加「## 進行中」。
+- `tests/conftest.py`：測試資料夾（`launcher_test_data_…`）整輪跑完刪掉。
+- 新增 `tests/test_gui.py`（7 個；開真的視窗的 4 個在沒有顯示器時略過，Linux 用 xvfb-run）：小視窗出現與關閉、快速開啟不出現、超過時間自己關、
+  `start_splash` / `stop_splash`、`INSPECTR_NO_SPLASH`、啟動錯誤先關小視窗再跳訊息、子行程跑的是 launcher 自己。`tests/test_files.py`：共用規則、「進行中」。
+- 版本號 1.5.5（`tools/versions.py`）、`CHANGELOG.md`、`docs/使用說明.txt`、`docs/README.md`。
+- 還沒做：設定視窗可捲動（上面）；沒有在真的「有 plottr 的 Windows」實機看過小視窗換成 Inspectr 視窗的那一下（雲端只測小視窗本身）。
+
 ## 2026-12-07 Release 說明空白的 bug、刪掉舊分支（版本號不變：v1.5.4）
 
 - **Release 說明是空的（v1.5.4 第一次遇到）**：`release.yml` 呼叫 `tools/versions.py --notes "$TAG"`，TAG 是 `v1.5.4`，
