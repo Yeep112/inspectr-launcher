@@ -1,0 +1,16 @@
+{
+  "yeep": 1,
+  "id": "inspectr",
+  "name": "Inspectr",
+  "tagline": "plottr-inspectr 的桌面啟動器（非官方）",
+  "color": "#64748b",
+  "group": "lab",
+  "repo": "Yeep112/inspectr-launcher",
+  "launch": [
+    "Contents/MacOS/Inspectr"
+  ],
+  "version": {
+    "file": "Contents/Resources/inspectr_launcher.py",
+    "regex": "^VERSION = \"([0-9.]+)\""
+  }
+}

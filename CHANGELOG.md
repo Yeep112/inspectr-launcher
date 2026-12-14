@@ -6,6 +6,7 @@
 ## v1.5.6
 
 - 安裝資料夾多一個 `yeep.json`：Yeep Hub 可以用「加入既有資料夾」或自動找到 Inspectr 裝在哪裡
+- Mac：`Inspectr.app` 裡也放了 `yeep.json`（Contents/Resources），Mac 上的 Yeep Hub 選 .app 或它所在的資料夾都認得
 
 ## v1.5.5
 

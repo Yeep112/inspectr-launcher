@@ -91,6 +91,31 @@ def test_yeep_json_for_yeep_hub(root):
     workflow = (root / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     assert workflow.count('"LICENSE", "yeep.json" $dest') == 2
     package = os.environ.get("PACKAGE_ZIP", "")
-    if package and "windows" in os.path.basename(package).lower():     # Mac 的 zip 是 .app，不放 yeep.json
+    if package and "windows" in os.path.basename(package).lower():
         names = [n.replace("\\", "/").rsplit("/", 1)[-1] for n in zipfile.ZipFile(package).namelist()]
         assert "yeep.json" in names
+    elif package:                                   # Mac：放在 .app 的 Contents/Resources（Yeep Hub v0.9.0 認得）
+        names = [n.replace("\\", "/") for n in zipfile.ZipFile(package).namelist()]
+        assert any(n.endswith(".app/Contents/Resources/yeep.json") for n in names), names
+
+
+def test_mac_yeep_json_inside_app(root, tmp_path):
+    """macos/yeep.json：路徑相對於 .app（Yeep Hub 從 Contents/Resources 讀），和 Windows 那份 id 一樣、版本號讀得到。"""
+    import json
+    import re
+    import sys
+    win = json.loads((root / "yeep.json").read_text(encoding="utf-8"))
+    mac = json.loads((root / "macos" / "yeep.json").read_text(encoding="utf-8"))
+    assert mac["id"] == win["id"] == "inspectr" and mac["name"] == win["name"]
+    sys.path.insert(0, str(root / "macos"))
+    try:
+        import make_app
+    finally:
+        sys.path.pop(0)
+    app, _zip = make_app.build(tmp_path)
+    assert (app / "Contents" / "Resources" / "yeep.json").is_file()
+    for rel in mac["launch"] + [mac["version"]["file"]]:
+        assert not rel.startswith("/") and ".." not in rel
+    assert (app / mac["launch"][0]).is_file()
+    src = (app / mac["version"]["file"]).read_text(encoding="utf-8")
+    assert re.search(mac["version"]["regex"], src, re.M)

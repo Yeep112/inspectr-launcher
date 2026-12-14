@@ -14,7 +14,8 @@ MACOS = ROOT / "macos"
 APP = "Inspectr.app"
 EXECUTABLE = "Inspectr"
 ZIP_NAME = "Inspectr-macos.zip"
-RESOURCES = [ROOT / "inspectr_launcher.py", ROOT / "inspectr.ico", MACOS / "inspectr.icns", ROOT / "LICENSE"]
+RESOURCES = [ROOT / "inspectr_launcher.py", ROOT / "inspectr.ico", MACOS / "inspectr.icns", ROOT / "LICENSE", MACOS / "yeep.json"]
+# macos/yeep.json：放在 .app 的 Contents/Resources，Yeep Hub 選 .app 或它所在的資料夾都認得（路徑相對於 .app）
 EXTRAS = [ROOT / "docs" / "使用說明.txt", ROOT / "LICENSE"]       # next to the app in the zip
 
 
