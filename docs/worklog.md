@@ -15,6 +15,8 @@
 
 ## 2026-12-14 v1.5.6 yeep.json（Yeep Hub 認得這個資料夾）｜狀態：已推 pending
 
+- 13:15 追加：收更新等雲端測試時，要等的測試都過了也再查 `actions/runs?head_sha=`：有 workflow 還在排隊（例如之後加了 AI 審查）就繼續等（`Get-QueuedWorkflows`、`Invoke-GhApi`）。測試 `queued_workflow`（Windows CI）。
+
 - **收更新兩邊互相提醒**（使用者 12:29、12:35）：`tools/receive_update.ps1` 加 `Mark-*`（格式和 yeep-core receivemark、Yeep Hub 一樣，寫 `.git/yeep-receive.json`）：
   另一邊正在收（pid 還在、三小時內）→ `busy` 不開始；開始時印上次收更新；`Finish` 時記結果（沒東西可收不蓋掉）。`YEEP_RECEIVE_BY=yeephub` 是 Yeep Hub 跑的。
   兩個 launcher 的 ps1、tests/test_receiver.py 一樣。PowerShell 只能在雲端 Windows 測（本機沒有 pwsh）。CLAUDE.md／AGENTS.md 加規則。

@@ -90,7 +90,8 @@ class World:
                                ("test-windows-py39", "completed", "failure")],
                 "fail": [("test-windows", "completed", "failure"), ("test-macos", "in_progress", None)],
                 "running": [("test-windows", "completed", "success"), ("test-macos", "in_progress", None)],
-                "none": [], "ratelimit": [], "old_fail_then_pass": [("test-windows", "completed", "failure"),
+                "none": [], "ratelimit": [],
+                "queued_workflow": [("test-windows", "completed", "success"), ("test-macos", "completed", "success")], "old_fail_then_pass": [("test-windows", "completed", "failure"),
                                                    ("test-windows", "completed", "success"),
                                                    ("test-macos", "completed", "success")],
                 # a Pull Request opened from pending: its jobs are skipped and come after the real results
@@ -109,6 +110,8 @@ class World:
             {"id": i, "name": r[0], "status": r[1], "conclusion": r[2],
              "started_at": iso(r[3]) if len(r) > 3 else None, "completed_at": iso(r[4]) if len(r) > 4 else None}
             for i, r in enumerate(runs, 1)]}
+        if checks == "queued_workflow":     # 要等的測試都過了，但另一個 workflow 整個還在排隊（job 還沒建出來）
+            data["workflow_runs"] = [{"name": "Tests", "status": "completed"}, {"name": "AI review", "status": "queued"}]
         if checks == "ratelimit":           # GitHub 說查詢次數用完，5 小時後才恢復（等不到）
             data["rate_limited"] = int(now.timestamp()) + 5 * 3600
         cf.write_text(json.dumps(data), encoding="utf-8")
@@ -141,7 +144,8 @@ def test_a_new_version_moves_main_and_gets_its_tag(world):
     assert "可以拖曳檔案" in res["out"]                                   # the CHANGELOG notes are shown
 
 
-@pytest.mark.parametrize("checks,state", [("fail", "ci_failure"), ("running", "ci_running"), ("none", "ci_none")])
+@pytest.mark.parametrize("checks,state", [("fail", "ci_failure"), ("running", "ci_running"), ("none", "ci_none"),
+                                          ("queued_workflow", "ci_running")])
 def test_nothing_is_published_unless_the_cloud_tests_all_passed(world, checks, state):
     main = world.remote("refs/heads/main")
     head = git(world.pc, "rev-parse", "HEAD")

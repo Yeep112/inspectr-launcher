@@ -294,27 +294,40 @@ function Get-CheckRuns([string]$Commit) {
             throw 'RATE_LIMIT'
         }
     } else {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $uri = "https://api.github.com/repos/$($Cfg.repo)/commits/$Commit/check-runs?per_page=100"
-        $h = @{ 'User-Agent' = 'launcher-receive'; 'Accept' = 'application/vnd.github+json' }
-        $tok = Get-GhToken
-        if ($tok) { $h['Authorization'] = "Bearer $tok" }
-        try {
-            $j = Invoke-RestMethod -Uri $uri -TimeoutSec 20 -Headers $h
-        } catch {
-            $resp = $_.Exception.Response
-            if ($tok -and $resp -and [int]$resp.StatusCode -eq 401) {
-                $script:GhToken = $null          # 登入過期：這次不借用，再問一次
-                $h.Remove('Authorization')
-                $j = Invoke-RestMethod -Uri $uri -TimeoutSec 20 -Headers $h
-            } else {
-                $reset = Get-RateReset $_
-                if ($reset) { $script:RateReset = $reset; throw 'RATE_LIMIT' }
-                throw
-            }
-        }
+        $j = Invoke-GhApi "https://api.github.com/repos/$($Cfg.repo)/commits/$Commit/check-runs?per_page=100"
     }
     return @($j.check_runs)
+}
+
+function Invoke-GhApi([string]$Uri) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $h = @{ 'User-Agent' = 'launcher-receive'; 'Accept' = 'application/vnd.github+json' }
+    $tok = Get-GhToken
+    if ($tok) { $h['Authorization'] = "Bearer $tok" }
+    try {
+        return (Invoke-RestMethod -Uri $Uri -TimeoutSec 20 -Headers $h)
+    } catch {
+        $resp = $_.Exception.Response
+        if ($tok -and $resp -and [int]$resp.StatusCode -eq 401) {
+            $script:GhToken = $null          # 登入過期：這次不借用，再問一次
+            $h.Remove('Authorization')
+            return (Invoke-RestMethod -Uri $Uri -TimeoutSec 20 -Headers $h)
+        }
+        $reset = Get-RateReset $_
+        if ($reset) { $script:RateReset = $reset; throw 'RATE_LIMIT' }
+        throw
+    }
+}
+
+# 這個 commit 還沒跑完的整個 workflow（名字）。要等的測試都過了也要看：之後多了第二個 workflow（例如 AI 審查）、
+# 其中一個還在排隊時 job 還沒建出來，check-runs 裡看不到（2026-12-14 Yeep Hub、Magic Tool 就碰過）
+function Get-QueuedWorkflows([string]$Commit) {
+    if ($ChecksFile) {
+        $j = [IO.File]::ReadAllText($ChecksFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    } else {
+        $j = Invoke-GhApi "https://api.github.com/repos/$($Cfg.repo)/actions/runs?head_sha=$Commit&per_page=50"
+    }
+    return @(@($j.workflow_runs) | Where-Object { $_ -and "$($_.status)" -ne 'completed' } | ForEach-Object { "$($_.name)" })
 }
 
 # 平常要跑多久（分鐘）：這一版已經跑完過的就用實際時間，沒有才用這個
@@ -379,7 +392,13 @@ function Wait-Checks([string]$Commit) {
     $last = ''
     $errors = 0
     while ($true) {
-        try { $s = Summarize-Checks (Get-CheckRuns $Commit) }
+        try {
+            $s = Summarize-Checks (Get-CheckRuns $Commit)
+            if ($s.State -eq 'success') {
+                $q = @(Get-QueuedWorkflows $Commit)
+                if ($q.Count -gt 0) { $s = @{ State = 'running'; Text = "要等的測試都過了，但還有 workflow 在排隊：$($q -join '、')" } }
+            }
+        }
         catch {
             if ("$($_.Exception.Message)" -eq 'RATE_LIMIT' -and $script:RateReset) {
                 $s = @{ State = 'ratelimit'; Text = "GitHub 每小時的查詢次數用完了，$(Reset-Text $script:RateReset) 恢復" }
