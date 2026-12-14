@@ -140,13 +140,97 @@ function Checks-At([string]$Ref) {
     try { return @(($r.Out | ConvertFrom-Json).checks | Where-Object { "$_" -ne '' } | ForEach-Object { "$_" }) } catch { return @() }
 }
 
+# 查 GitHub 借用這台電腦 GitHub Desktop／Git 已經登入的帳號（2026-12-14，使用者同意；和 yeep-core 的 ghauth 一樣）：
+# 沒登入的程式一小時只能查 60 次（Yeep Hub、各軟體的收更新一起算），登入的是 5000 次。
+# git credential fill 不跳登入視窗（GIT_TERMINAL_PROMPT=0、GCM_INTERACTIVE=never）；token 只放在這個程式的記憶體，不寫檔、不印。
+# YEEP_NO_GH_TOKEN=1 → 不借用（測試一律設）。
+$script:GhTokenDone = $false
+$script:GhToken = $null
+$script:RateReset = $null
+
+function Get-GhToken {
+    if ($script:GhTokenDone) { return $script:GhToken }
+    $script:GhTokenDone = $true
+    if ($env:YEEP_NO_GH_TOKEN) { return $null }
+    if ($env:GITHUB_TOKEN) { $script:GhToken = $env:GITHUB_TOKEN.Trim(); return $script:GhToken }
+    if ($env:GH_TOKEN) { $script:GhToken = $env:GH_TOKEN.Trim(); return $script:GhToken }
+    if (-not $script:GitExe) { return $null }
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $script:GitExe
+        $psi.Arguments = 'credential fill'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+        $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+        $psi.EnvironmentVariables['GIT_ASKPASS'] = ''
+        $p = [Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Write("protocol=https`nhost=github.com`n`n")
+        $p.StandardInput.Close()
+        $out = $p.StandardOutput.ReadToEnd()
+        if (-not $p.WaitForExit(10000)) { try { $p.Kill() } catch { }; return $null }
+        if ($p.ExitCode -ne 0) { return $null }
+        foreach ($line in ($out -split "`n")) {
+            $l = $line.TrimEnd("`r")
+            if ($l.StartsWith('password=') -and $l.Length -gt 9) { $script:GhToken = $l.Substring(9).Trim() }
+        }
+    } catch { $script:GhToken = $null }
+    return $script:GhToken
+}
+
+function Get-RateReset($Err) {
+    # GitHub 查詢次數用完（HTTP 403／429、X-RateLimit-Remaining = 0）→ 幾點恢復（epoch 秒）；不是 → $null
+    try {
+        $resp = $Err.Exception.Response
+        if ($null -eq $resp) { return $null }
+        $code = [int]$resp.StatusCode
+        if ($code -ne 403 -and $code -ne 429) { return $null }
+        $remaining = $null; $reset = $null
+        try { $remaining = $resp.Headers['X-RateLimit-Remaining']; $reset = $resp.Headers['X-RateLimit-Reset'] } catch { }
+        if ($null -eq $remaining) {   # PowerShell 7（HttpResponseMessage）
+            try { $remaining = ($resp.Headers.GetValues('X-RateLimit-Remaining') | Select-Object -First 1) } catch { }
+            try { $reset = ($resp.Headers.GetValues('X-RateLimit-Reset') | Select-Object -First 1) } catch { }
+        }
+        if ($code -eq 403 -and "$remaining" -ne '0') { return $null }
+        if ("$reset" -match '^\d+$') { return [long]$reset }
+        return [long]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 3600)
+    } catch { return $null }
+}
+
+function Reset-Text([long]$Epoch) {
+    return [DateTimeOffset]::FromUnixTimeSeconds($Epoch).ToLocalTime().ToString('HH:mm')
+}
+
 function Get-CheckRuns([string]$Commit) {
     if ($ChecksFile) {
         $j = [IO.File]::ReadAllText($ChecksFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($j.rate_limited) {   # 測試用：假裝 GitHub 說查詢次數用完
+            $script:RateReset = [long]$j.rate_limited
+            throw 'RATE_LIMIT'
+        }
     } else {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $uri = "https://api.github.com/repos/$($Cfg.repo)/commits/$Commit/check-runs?per_page=100"
-        $j = Invoke-RestMethod -Uri $uri -TimeoutSec 20 -Headers @{ 'User-Agent' = 'launcher-receive'; 'Accept' = 'application/vnd.github+json' }
+        $h = @{ 'User-Agent' = 'launcher-receive'; 'Accept' = 'application/vnd.github+json' }
+        $tok = Get-GhToken
+        if ($tok) { $h['Authorization'] = "Bearer $tok" }
+        try {
+            $j = Invoke-RestMethod -Uri $uri -TimeoutSec 20 -Headers $h
+        } catch {
+            $resp = $_.Exception.Response
+            if ($tok -and $resp -and [int]$resp.StatusCode -eq 401) {
+                $script:GhToken = $null          # 登入過期：這次不借用，再問一次
+                $h.Remove('Authorization')
+                $j = Invoke-RestMethod -Uri $uri -TimeoutSec 20 -Headers $h
+            } else {
+                $reset = Get-RateReset $_
+                if ($reset) { $script:RateReset = $reset; throw 'RATE_LIMIT' }
+                throw
+            }
+        }
     }
     return @($j.check_runs)
 }
@@ -211,10 +295,30 @@ function Summarize-Checks($Runs) {
 function Wait-Checks([string]$Commit) {
     $deadline = (Get-Date).AddSeconds($MaxWaitSeconds)
     $last = ''
+    $errors = 0
     while ($true) {
         try { $s = Summarize-Checks (Get-CheckRuns $Commit) }
-        catch { $s = @{ State = 'error'; Text = "讀不到雲端測試結果（$($_.Exception.Message)）" } }
+        catch {
+            if ("$($_.Exception.Message)" -eq 'RATE_LIMIT' -and $script:RateReset) {
+                $s = @{ State = 'ratelimit'; Text = "GitHub 每小時的查詢次數用完了，$(Reset-Text $script:RateReset) 恢復" }
+            } else {
+                $s = @{ State = 'error'; Text = "讀不到雲端測試結果（$($_.Exception.Message)）" }
+            }
+        }
         if ($s.State -eq 'success' -or $s.State -eq 'failure') { return $s }
+        if ($s.State -eq 'ratelimit') {
+            # 等得到（不超過原本最多等的時間再多 45 分鐘）就等到恢復再查，不然停下來說幾點再收
+            $left = [math]::Max(5, $script:RateReset - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 5)
+            if ((Get-Date).AddSeconds($left) -gt $deadline.AddMinutes(45)) { return $s }
+            Say "  … $($s.Text)，先等到那時候（什麼都還沒改）"
+            Start-Sleep -Seconds $left
+            $deadline = $deadline.AddSeconds($left)
+            continue
+        }
+        if ($s.State -eq 'error') {
+            $errors++
+            if ($errors -lt 5 -and (Get-Date) -lt $deadline.AddMinutes(3)) { Start-Sleep -Seconds $PollSeconds; continue }   # 偶爾讀不到：再試幾次
+        } else { $errors = 0 }
         if ((Get-Date) -ge $deadline) { return $s }
         if ($s.Text -ne $last) {
             if ($last -eq '') { Say "  每 $PollSeconds 秒看一次結果，最多等 $([math]::Round($MaxWaitSeconds / 60)) 分鐘。" }
@@ -301,6 +405,7 @@ if ($ci.State -ne 'success') {
         'failure' { "✗ $($ci.Text)，所以這次不發佈。把這段訊息告訴 Claude，修好後再按一次收更新。" }
         'running' { "雲端測試還沒跑完（$($ci.Text)），所以這次先不發佈。等幾分鐘再按一次收更新就好。" }
         'none'    { "這一版沒有雲端測試紀錄（GitHub 可能還在排隊），所以不發佈。等幾分鐘再按一次；一直這樣的話請告訴 Claude「CI 沒有跑」。" }
+        'ratelimit' { "$($ci.Text)，這次先不發佈（什麼都沒改）。那時候以後再按一次收更新就好。" }
         default   { "$($ci.Text)，沒辦法確認 Windows、Mac 都通過，所以這次不發佈。確認網路後再按一次。" }
     }
     Finish "ci_$($ci.State)" $why 1

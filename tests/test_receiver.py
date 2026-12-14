@@ -13,7 +13,7 @@ PS = shutil.which("powershell") if os.name == "nt" else shutil.which("pwsh")
 GIT = shutil.which("git")
 pytestmark = pytest.mark.skipif(not (PS and GIT), reason="needs PowerShell and git")
 
-ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+ENV = dict(os.environ, YEEP_NO_GH_TOKEN="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
            GIT_COMMITTER_EMAIL="t@t", GIT_TERMINAL_PROMPT="0", RECEIVE_GIT=GIT or "")
 
 
@@ -90,7 +90,7 @@ class World:
                                ("test-windows-py39", "completed", "failure")],
                 "fail": [("test-windows", "completed", "failure"), ("test-macos", "in_progress", None)],
                 "running": [("test-windows", "completed", "success"), ("test-macos", "in_progress", None)],
-                "none": [], "old_fail_then_pass": [("test-windows", "completed", "failure"),
+                "none": [], "ratelimit": [], "old_fail_then_pass": [("test-windows", "completed", "failure"),
                                                    ("test-windows", "completed", "success"),
                                                    ("test-macos", "completed", "success")],
                 # a Pull Request opened from pending: its jobs are skipped and come after the real results
@@ -105,10 +105,13 @@ class World:
         now = datetime.datetime.now(datetime.timezone.utc)
         iso = lambda ago: None if ago is None else (now - datetime.timedelta(seconds=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
         cf = self.tmp / "checks.json"
-        cf.write_text(json.dumps({"check_runs": [
+        data = {"check_runs": [
             {"id": i, "name": r[0], "status": r[1], "conclusion": r[2],
              "started_at": iso(r[3]) if len(r) > 3 else None, "completed_at": iso(r[4]) if len(r) > 4 else None}
-            for i, r in enumerate(runs, 1)]}), encoding="utf-8")
+            for i, r in enumerate(runs, 1)]}
+        if checks == "ratelimit":           # GitHub 說查詢次數用完，5 小時後才恢復（等不到）
+            data["rate_limited"] = int(now.timestamp()) + 5 * 3600
+        cf.write_text(json.dumps(data), encoding="utf-8")
         rf = self.tmp / "result.json"
         if rf.exists():
             rf.unlink()
@@ -278,3 +281,12 @@ def test_pending_cannot_drop_a_cloud_test_the_computer_already_waits_for(world):
     world.pending(None, "少一個測試", checks=["test-windows"])
     res = world.receive("running")                # test-macos is still running: it is still waited for
     assert res["state"] == "ci_running" and "test-macos" in res["out"], res["out"]
+
+
+def test_github_rate_limit_publishes_nothing_and_says_when(world):
+    """2026-12-14：GitHub 查詢次數用完（等不到恢復）→ 不發佈、說幾點再收（以前直接當成讀不到）。"""
+    world.pending("1.9.9", "x")
+    res = world.receive("ratelimit")
+    assert res["state"] == "ci_ratelimit" and res["code"] == 1, res["out"]
+    assert "查詢次數用完" in res["out"], res["out"]
+

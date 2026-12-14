@@ -8,6 +8,7 @@
 - 安裝資料夾多一個 `yeep.json`：Yeep Hub 可以用「加入既有資料夾」或自動找到 Inspectr 裝在哪裡
 - Mac：`Inspectr.app` 裡也放了 `yeep.json`（Contents/Resources），Mac 上的 Yeep Hub 選 .app 或它所在的資料夾都認得
 
+- 收更新（開發者用）查 GitHub 時借用這台電腦 GitHub Desktop／Git 已經登入的帳號；GitHub 查詢次數用完時會說幾點恢復、等到那時候，不會直接停
 ## v1.5.5
 
 - 開啟時先出現「正在啟動 Inspectr…」小視窗，Inspectr 視窗出現時自己關掉（以前載入 plottr 的那幾秒什麼都看不到，容易以為沒反應又多按幾次）

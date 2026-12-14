@@ -23,6 +23,7 @@
 - `tests/test_files.py::test_yeep_json_for_yeep_hub`：格式、路徑不能跑出去、版本號 regex 讀得到、兩個 Copy-Item 都有、CI 上 zip 裡真的有。
 - CLAUDE.md／AGENTS.md「打包進 zip 的只有」加 `yeep.json`。
 - 不寫即時數據（使用者只要 Tallomi、LowTempAnalysis、Magic Tool 寫）。Mac 的 .app 裡還沒放。
+- 追加（同一版、還沒收；使用者 12:03 收 Yeep Hub 遇到「rate limit exceeded」、同意借用已登入的 GitHub 帳號）：`tools/receive_update.ps1` 加 `Get-GhToken`（`git credential fill`，不跳視窗、只放記憶體、只用在 api.github.com；`YEEP_NO_GH_TOKEN=1` 關）、`Get-RateReset`、`Reset-Text`；`Get-CheckRuns` 借用登入、401 不借用再試；`Wait-Checks` 遇到查詢次數用完就等到恢復（超過原本的時間再多 45 分鐘才停，結果 `ci_ratelimit`），讀不到再試 5 次。`-ChecksFile` 可以寫 `rate_limited` 模擬。`tests/test_receiver.py` 一項（Windows 才跑）、ENV 設 `YEEP_NO_GH_TOKEN=1`。兩個 launcher 的 receive_update.ps1 一模一樣。
 - 追加（同一版、還沒收）：Mac 的 .app 也放 yeep.json：新檔 `macos/yeep.json`（launch = Contents/MacOS 的執行檔、version = Contents/Resources 的 .py，路徑相對於 .app），`macos/make_app.py` 的 RESOURCES 加它；Yeep Hub v0.9.0 的 `localapps` 會從 `X.app/Contents/Resources/yeep.json` 讀、把「裝在哪」換成 .app 所在的資料夾。測試 `test_mac_yeep_json_inside_app`（實際 build 一個 .app 檢查）、CI 的 Mac zip 也檢查。
 - 沒推 `claim/v1.5.6`：Claude 的環境刪不了 GitHub 上的分支，推了會留一個要使用者手動刪的；同一個對話一次只做一個軟體。
 
