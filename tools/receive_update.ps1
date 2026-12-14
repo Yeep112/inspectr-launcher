@@ -37,9 +37,91 @@ function Save-Result([string]$State, [string]$Message) {
     }
 }
 
+# ---- 兩邊收更新互相提醒（使用者 2026-12-14）：資料夾雙擊收更新.bat 和 Yeep Hub（同一個 bat，多設 YEEP_RECEIVE_BY=yeephub）
+#      用 .git\yeep-receive.json 知道對方（格式和 yeep-core receivemark、Yeep Hub 讀的一樣）：另一邊正在收就不開始，收完記下誰收了哪一版
+$script:MarkStarted = $false
+$script:MarkPrev = $null
+$MarkStaleSeconds = 3 * 3600
+
+function Mark-Path {
+    $git = Join-Path $Root '.git'
+    if (Test-Path -LiteralPath $git -PathType Container) { return (Join-Path $git 'yeep-receive.json') }
+    return (Join-Path $Root '.yeep-receive.json')
+}
+
+function Mark-Now { return [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
+
+function Mark-Read {
+    try {
+        $p = Mark-Path
+        if (-not (Test-Path -LiteralPath $p)) { return $null }
+        return ([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+function Mark-Write($Rec) {
+    try {
+        $p = Mark-Path
+        $tmp = "$p.tmp"
+        [IO.File]::WriteAllText($tmp, ($Rec | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath $tmp -Destination $p -Force
+    } catch { }
+}
+
+function Mark-Hm($Epoch) {
+    try {
+        $t = [DateTimeOffset]::FromUnixTimeMilliseconds([long]([double]$Epoch * 1000)).ToLocalTime()
+        if ($t.Date -eq [DateTime]::Now.Date) { return $t.ToString('HH:mm') }
+        return $t.ToString('MM/dd HH:mm')
+    } catch { return '?' }
+}
+
+function Mark-Who($By) { if ("$By" -eq 'yeephub') { return 'Yeep Hub' } else { return '資料夾的收更新' } }
+
+function Mark-Busy($Rec) {
+    if ($null -eq $Rec -or "$($Rec.state)" -ne 'running') { return $false }
+    try { if ((Mark-Now) - [double]$Rec.started -ge $MarkStaleSeconds) { return $false } } catch { return $false }
+    if ("$($Rec.pid)" -eq "$PID") { return $false }
+    try { return [bool](Get-Process -Id ([int]$Rec.pid) -ErrorAction Stop) } catch { return $false }
+}
+
+function Mark-Start {
+    $prev = Mark-Read
+    if (Mark-Busy $prev) {
+        $v = if ($prev.version) { " v$($prev.version)" } else { '' }
+        Finish 'busy' "$(Mark-Who $prev.by)正在收這個軟體的更新$v（$(Mark-Hm $prev.started) 開始）：等它跑完再收，不要同時收。" 1
+    }
+    if ($prev -and "$($prev.state)" -eq 'done') {
+        $v = if ($prev.version) { " v$($prev.version)" } else { '' }
+        $res = @{ published = '已發佈'; not_published = '沒有發佈' }["$($prev.result)"]
+        Say "（上次收更新：$(Mark-Hm $prev.finished) 從$(Mark-Who $prev.by)收了$v$(if ($res) { "（$res）" })）"
+    }
+    $script:MarkPrev = $prev
+    $by = if ("$env:YEEP_RECEIVE_BY".Trim().ToLower() -eq 'yeephub') { 'yeephub' } else { 'folder' }
+    Mark-Write ([ordered]@{ state = 'running'; by = $by; pid = $PID; version = ''; started = (Mark-Now) })
+    $script:MarkStarted = $true
+}
+
+function Mark-Finish([string]$State) {
+    if (-not $script:MarkStarted) { return }
+    $script:MarkStarted = $false
+    if (-not $Result.version -or $State -eq 'nothing') {      # 沒有東西可收：不蓋掉上一次的紀錄
+        if ($script:MarkPrev) { Mark-Write $script:MarkPrev }
+        else { try { Remove-Item -LiteralPath (Mark-Path) -Force -ErrorAction Stop } catch { } }
+        return
+    }
+    $cur = Mark-Read
+    $by = if ($cur -and $cur.by) { "$($cur.by)" } else { 'folder' }
+    $started = if ($cur -and $cur.started) { $cur.started } else { (Mark-Now) }
+    $res = if ($State -in @('published', 'tagged', 'main_updated')) { 'published' } else { 'not_published' }
+    Mark-Write ([ordered]@{ state = 'done'; by = $by; version = "$($Result.version)"; started = $started;
+                            finished = (Mark-Now); result = $res; note = $State })
+}
+
 function Finish([string]$State, [string]$Message, [int]$Code) {
     Say ''
     Say $Message
+    Mark-Finish $State
     Save-Result $State $Message
     try { [Console]::OutputEncoding = $OldOutEnc } catch { }
     exit $Code
@@ -356,6 +438,7 @@ Set-Location -LiteralPath $Root
 if ((G rev-parse --is-inside-work-tree -AllowFail).Code -ne 0) {
     Finish 'not_repo' "這個資料夾不是用 GitHub Desktop 下載（clone）的：$Root`n請用 GitHub Desktop 的 File → Clone repository 下載 $($Cfg.repo)，再從那個資料夾按收更新。" 1
 }
+Mark-Start
 $dirty = (G status --porcelain --untracked-files=no).Out
 if ($dirty) { Finish 'dirty' "資料夾裡有還沒存（commit）的修改，為了不蓋掉它們，這次先不收：`n$dirty`n請在 GitHub Desktop 存好或捨棄後再按一次。" 1 }
 

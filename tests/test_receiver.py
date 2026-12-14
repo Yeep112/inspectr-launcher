@@ -82,7 +82,7 @@ class World:
         out = git(self.tmp, "--git-dir", str(self.origin), "rev-parse", "--verify", "--quiet", ref, check=False)
         return out or None
 
-    def receive(self, checks="ok", *extra):
+    def receive(self, checks="ok", *extra, env=None):
         runs = {"ok": [("test-windows", "completed", "success"), ("test-macos", "completed", "success")],
                 "ok_and_py39": [("test-windows", "completed", "success"), ("test-macos", "completed", "success"),
                                 ("test-windows-py39", "completed", "success")],
@@ -118,7 +118,7 @@ class World:
         cmd = [PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(self.pc / "tools" / "receive_update.ps1"),
                "-Yes", "-ChecksFile", str(cf), "-NoReleaseWait", "-ResultFile", str(rf),
                "-MaxWaitSeconds", "0", "-PollSeconds", "1", *extra]
-        r = subprocess.run(cmd, env=ENV, capture_output=True, timeout=180)
+        r = subprocess.run(cmd, env=dict(ENV, **(env or {})), capture_output=True, timeout=180)
         out = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
         assert rf.exists(), out
         res = json.loads(rf.read_text(encoding="utf-8-sig"))
@@ -165,6 +165,48 @@ def test_the_same_version_only_updates_main(world):
     assert res["state"] == "main_updated" and res["code"] == 0, res["out"]
     assert world.remote("refs/heads/main") == sha and res["tag"] is None
     assert git(world.tmp, "--git-dir", str(world.origin), "tag") == "v1.5.3"
+
+
+def mark(world):
+    p = world.pc / ".git" / "yeep-receive.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def test_both_sides_know_who_received(world):
+    """資料夾雙擊和 Yeep Hub 的收更新互相提醒：.git/yeep-receive.json（和 Yeep Hub、yeep-core receivemark 同一個格式）"""
+    world.pending("1.5.4")
+    res = world.receive(env={"YEEP_RECEIVE_BY": "yeephub"})
+    assert res["state"] == "tagged", res["out"]
+    rec = mark(world)
+    assert (rec["state"], rec["by"], rec["version"], rec["result"]) == ("done", "yeephub", "1.5.4", "published")
+    assert isinstance(rec["finished"], (int, float)) and rec["finished"] >= rec["started"]
+    res = world.receive()                                                # 資料夾再按一次：沒東西可收
+    assert res["state"] == "nothing", res["out"]
+    assert "上次收更新" in res["out"] and "Yeep Hub" in res["out"] and "v1.5.4" in res["out"]
+    assert mark(world) == rec                                            # 不蓋掉上一次的紀錄
+    assert not git(world.pc, "status", "--porcelain")                    # git 看不到這個檔
+
+
+def test_the_other_side_receiving_blocks(world):
+    import sys
+    main = world.remote("refs/heads/main")
+    world.pending("1.5.4")
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+        (world.pc / ".git" / "yeep-receive.json").write_text(json.dumps(
+            {"state": "running", "by": "yeephub", "pid": other.pid, "version": "1.5.4", "started": now}), encoding="utf-8")
+        res = world.receive()
+        assert res["state"] == "busy" and res["code"] == 1, res["out"]
+        assert "Yeep Hub" in res["out"] and "不要同時收" in res["out"]
+        assert world.remote("refs/heads/main") == main
+        assert mark(world)["pid"] == other.pid                           # 對方的紀錄沒被動到
+    finally:
+        other.kill()
+        other.wait()
+    res = world.receive()                                                # 對方不在了（視窗被關掉）：不擋
+    assert res["state"] == "tagged", res["out"]
+    assert mark(world)["by"] == "folder"
 
 
 def test_nothing_waiting_is_said_plainly(world):

@@ -8,6 +8,7 @@
 - 安裝資料夾多一個 `yeep.json`：Yeep Hub 可以用「加入既有資料夾」或自動找到 Inspectr 裝在哪裡
 - Mac：`Inspectr.app` 裡也放了 `yeep.json`（Contents/Resources），Mac 上的 Yeep Hub 選 .app 或它所在的資料夾都認得
 - 收更新（開發者用）查 GitHub 時借用這台電腦 GitHub Desktop／Git 已經登入的帳號；GitHub 查詢次數用完時會說幾點恢復、等到那時候，不會直接停
+- 收更新（開發者用）：在資料夾雙擊收更新.bat 和從 Yeep Hub 收互相提醒——一邊正在收另一邊不會同時開始；開始時會說上次是誰、幾點收了哪一版
 
 ## v1.5.5
 

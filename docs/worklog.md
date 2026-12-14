@@ -9,13 +9,15 @@
 
 ## 進行中
 
-- 2026-12-14 12:50 Yeep Hub 那個對話：收更新接上 yeep-core receivemark（資料夾和 Yeep Hub 兩邊收更新互相提醒）＋寫進 CLAUDE.md；併進還沒收的這一版；會改收更新程式、CLAUDE.md、worklog。這段時間請先別改收更新的檔案。
-
 開工時在這裡寫一行：誰（哪個對話／主題）、佔了哪個版本（同時推 `claim/<版本>` 分支）、正在改哪些檔案、開始時間；推上 `pending` 後移掉。
 
 （目前沒有）
 
 ## 2026-12-14 v1.5.6 yeep.json（Yeep Hub 認得這個資料夾）｜狀態：已推 pending
+
+- **收更新兩邊互相提醒**（使用者 12:29、12:35）：`tools/receive_update.ps1` 加 `Mark-*`（格式和 yeep-core receivemark、Yeep Hub 一樣，寫 `.git/yeep-receive.json`）：
+  另一邊正在收（pid 還在、三小時內）→ `busy` 不開始；開始時印上次收更新；`Finish` 時記結果（沒東西可收不蓋掉）。`YEEP_RECEIVE_BY=yeephub` 是 Yeep Hub 跑的。
+  兩個 launcher 的 ps1、tests/test_receiver.py 一樣。PowerShell 只能在雲端 Windows 測（本機沒有 pwsh）。CLAUDE.md／AGENTS.md 加規則。
 
 - 使用者要每個 Yeep 軟體都放一份 `yeep.json`（YeepHub v0.7.0 起的格式，見 YeepHub 的 `docs/integration.md`）：
   Yeep Hub 的「加入既有資料夾」和打開時自動找都靠它認得這是 Inspectr、怎麼打開、版本號在哪。
