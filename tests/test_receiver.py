@@ -82,7 +82,7 @@ class World:
         out = git(self.tmp, "--git-dir", str(self.origin), "rev-parse", "--verify", "--quiet", ref, check=False)
         return out or None
 
-    def receive(self, checks="ok", *extra, env=None):
+    def receive(self, checks="ok", *extra, env=None, yes=True, stdin=None):
         runs = {"ok": [("test-windows", "completed", "success"), ("test-macos", "completed", "success")],
                 "ok_and_py39": [("test-windows", "completed", "success"), ("test-macos", "completed", "success"),
                                 ("test-windows-py39", "completed", "success")],
@@ -119,9 +119,10 @@ class World:
         if rf.exists():
             rf.unlink()
         cmd = [PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(self.pc / "tools" / "receive_update.ps1"),
-               "-Yes", "-ChecksFile", str(cf), "-NoReleaseWait", "-ResultFile", str(rf),
+               *(["-Yes"] if yes else []), "-ChecksFile", str(cf), "-NoReleaseWait", "-ResultFile", str(rf),
                "-MaxWaitSeconds", "0", "-PollSeconds", "1", *extra]
-        r = subprocess.run(cmd, env=dict(ENV, **(env or {})), capture_output=True, timeout=180)
+        r = subprocess.run(cmd, env=dict(ENV, **(env or {})), capture_output=True, timeout=180,
+                           input=stdin.encode("utf-8") if stdin is not None else None)
         out = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
         assert rf.exists(), out
         res = json.loads(rf.read_text(encoding="utf-8-sig"))
@@ -336,3 +337,19 @@ def test_github_rate_limit_publishes_nothing_and_says_when(world):
     assert res["state"] == "ci_ratelimit" and res["code"] == 1, res["out"]
     assert "查詢次數用完" in res["out"], res["out"]
 
+
+def test_last_lines_kept_and_hub_confirmed(world):
+    """收完把印出來的最後幾行存進紀錄（Yeep Hub 看得到在資料夾收的那次為什麼沒發佈）；
+    Yeep Hub 已經問過（YEEP_RECEIVE_CONFIRMED=1）就不再問「收下並發佈？」，Yeep Hub 才能在背景收。"""
+    world.pending("1.5.4")
+    res = world.receive("fail", yes=False, stdin="")                   # 雲端沒過：停在問之前
+    assert res["state"].startswith("ci_"), res["out"]
+    rec = mark(world)
+    assert rec["result"] == "not_published" and any("不發佈" in x for x in rec["tail"]), rec
+    res = world.receive(yes=False, stdin="n\n")                        # 資料夾雙擊：照舊問，按 n 取消
+    assert res["state"] == "cancelled", res["out"]
+    res = world.receive(yes=False, stdin="n\n", env={"YEEP_RECEIVE_BY": "yeephub", "YEEP_RECEIVE_CONFIRMED": "1"})
+    assert res["state"] == "tagged", res["out"]                          # Yeep Hub 確認過：不再問（n 沒被讀到）
+    assert "已經在 Yeep Hub 確認過" in res["out"]
+    rec = mark(world)
+    assert rec["result"] == "published" and isinstance(rec["tail"], list) and rec["tail"], rec

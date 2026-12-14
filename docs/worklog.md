@@ -13,6 +13,16 @@
 
 （目前沒有）
 
+## 2026-12-14 v1.5.6 追加（Yeep Hub 對話）：收更新留下最後幾行、從 Yeep Hub 收時不再問｜狀態：已推 pending
+
+使用者 22:16 貼回 Yeep Hub 的改進清單第 1、2 項。v1.5.6 還沒發佈，併進同一版。
+
+- `tools/receive_update.ps1`：`Say` 同時把印出來的字記在 `$script:Said`；`Mark-Finish` 多寫 `tail`（最後 30 行，`Said-Tail`）到 `.git/yeep-receive.json`，
+  格式和 yeep-core 1.5.0 receivemark 一樣（Yeep Hub v0.11.0 起在卡片、通知、AI 說原因）。
+- `Confirmed-In-Hub`：`YEEP_RECEIVE_BY=yeephub` 而且 `YEEP_RECEIVE_CONFIRMED=1`（Yeep Hub 按「收更新」前問過你，不是 AI 叫的）→ 不再 `Read-Host`「收下並發佈？」。
+  直接在資料夾雙擊沒有這個變數，照舊問。Yeep Hub 看到這個檔案裡有 `YEEP_RECEIVE_CONFIRMED`（`apps.json` 的 `owner.confirm_marker`）才在背景收。
+- 兩個 launcher 的 `receive_update.ps1`、`tests/test_receiver.py` 一模一樣（`test_last_lines_kept_and_hub_confirmed`）。
+
 ## 2026-12-14 v1.5.6 yeep.json（Yeep Hub 認得這個資料夾）｜狀態：已推 pending
 
 - 16:44 追加：推 pending 之前的檢查 `tools/prepush.py`（從 yeep-core 1.3.0 整份複製成 `tools/prepush_core.py`；launcher 同版號可以（只更新 main），那版的 tag 已經在就要改版號）：版本號要比 main 新（收過的版號不再推）、接在最新的 pending 和 main 後面。CLAUDE.md／AGENTS.md 加一條。只給 Claude 推之前用，不影響軟體本身。

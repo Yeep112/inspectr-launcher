@@ -26,7 +26,27 @@ $Cfg = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'release.json'), [Text.En
 $Result = [ordered]@{ state = 'started'; version = $null; tag = $null; pending = $null; message = '' }
 $OldOutEnc = [Console]::OutputEncoding
 
-function Say([string]$Text) { Write-Host $Text }
+$script:Said = New-Object System.Collections.Generic.List[string]   # 印出來的最後幾行：收完存進 .git/yeep-receive.json（Yeep Hub 看得到沒發佈的原因）
+function Say([string]$Text) {
+    Write-Host $Text
+    foreach ($ln in ("$Text" -split "`r?`n")) { $script:Said.Add($ln) }
+    while ($script:Said.Count -gt 200) { $script:Said.RemoveAt(0) }
+}
+
+# Yeep Hub 按「收更新」前已經問過你（不是 AI 叫的）：環境變數 YEEP_RECEIVE_CONFIRMED=1，這裡就不再問「收下並發佈？」，
+# Yeep Hub 才能在背景跑。直接在資料夾雙擊沒有這個變數，照舊會問。
+function Confirmed-In-Hub {
+    return ("$env:YEEP_RECEIVE_BY".Trim().ToLower() -eq 'yeephub') -and ("$env:YEEP_RECEIVE_CONFIRMED".Trim() -eq '1')
+}
+
+function Said-Tail {
+    $lines = @($script:Said | ForEach-Object { $t = "$_".TrimEnd(); if ($t.Length -gt 300) { $t.Substring(0, 300) } else { $t } })
+    $n = $lines.Count
+    while ($n -gt 0 -and $lines[$n - 1] -eq '') { $n-- }
+    if ($n -le 0) { return @() }
+    $start = [Math]::Max(0, $n - 30)
+    return @($lines[$start..($n - 1)])
+}
 
 function Save-Result([string]$State, [string]$Message) {
     $Result.state = $State
@@ -115,7 +135,7 @@ function Mark-Finish([string]$State) {
     $started = if ($cur -and $cur.started) { $cur.started } else { (Mark-Now) }
     $res = if ($State -in @('published', 'tagged', 'main_updated')) { 'published' } else { 'not_published' }
     Mark-Write ([ordered]@{ state = 'done'; by = $by; version = "$($Result.version)"; started = $started;
-                            finished = (Mark-Now); result = $res; note = $State })
+                            finished = (Mark-Now); result = $res; note = $State; tail = @(Said-Tail) })
 }
 
 function Finish([string]$State, [string]$Message, [int]$Code) {
@@ -514,7 +534,9 @@ if ($ci.State -ne 'success') {
 }
 Say "  ✓ $($ci.Text)"
 
-if (-not $Yes) {
+if (-not $Yes -and (Confirmed-In-Hub)) {
+    Say "（已經在 Yeep Hub 確認過要收，這裡不再問）"
+} elseif (-not $Yes) {
     $ans = Read-Host "`n收下並發佈？（直接 Enter = 是，輸入 n = 取消）"
     if ($ans -match '^\s*(n|no)\s*$') { Finish 'cancelled' '已取消，什麼都沒有改。' 0 }
 }

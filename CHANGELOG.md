@@ -5,6 +5,7 @@
 
 ## v1.5.6
 
+- 收更新（開發者用）：收完把最後幾行記下來，在資料夾雙擊收的那次沒發佈，Yeep Hub 也說得出原因；從 Yeep Hub 收時（Yeep Hub 已經問過你）不再問「收下並發佈？」，Yeep Hub 可以在背景收
 - 安裝資料夾多一個 `yeep.json`：Yeep Hub 可以用「加入既有資料夾」或自動找到 Inspectr 裝在哪裡
 - Mac：`Inspectr.app` 裡也放了 `yeep.json`（Contents/Resources），Mac 上的 Yeep Hub 選 .app 或它所在的資料夾都認得
 - 收更新（開發者用）查 GitHub 時借用這台電腦 GitHub Desktop／Git 已經登入的帳號；GitHub 查詢次數用完時會說幾點恢復、等到那時候，不會直接停
