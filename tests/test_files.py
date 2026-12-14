@@ -90,6 +90,7 @@ def test_yeep_json_for_yeep_hub(root):
     assert re.search(data["version"]["regex"], source, re.M), "yeep.json 讀不到版本號"
     workflow = (root / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     assert workflow.count('"LICENSE", "yeep.json" $dest') == 2
-    if os.environ.get("PACKAGE_ZIP"):
-        names = [n.replace("\\", "/").rsplit("/", 1)[-1] for n in zipfile.ZipFile(os.environ["PACKAGE_ZIP"]).namelist()]
+    package = os.environ.get("PACKAGE_ZIP", "")
+    if package and "windows" in os.path.basename(package).lower():     # Mac 的 zip 是 .app，不放 yeep.json
+        names = [n.replace("\\", "/").rsplit("/", 1)[-1] for n in zipfile.ZipFile(package).namelist()]
         assert "yeep.json" in names

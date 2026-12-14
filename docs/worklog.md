@@ -19,6 +19,7 @@
   Yeep Hub 的「加入既有資料夾」和打開時自動找都靠它認得這是 Inspectr、怎麼打開、版本號在哪。
 - `yeep.json`（新）：用 YeepHub 的 `tools/make_yeep_json.py inspectr` 產生（id 跟 YeepHub 的 apps.json 一樣，只是「這個軟體裝在這裡」）。
 - 包進 zip：`.github/workflows/test.yml` 兩個 Package 步驟的 Copy-Item 加 `yeep.json`（release.yml 發佈的就是這個 zip）；`apply_update` 會把 zip 裡的檔案都放進安裝資料夾。
+- 第一次推上去 test-macos 失敗：Mac 的工作也設了 `PACKAGE_ZIP`（指到 .app 的 zip，本來就不放 yeep.json），測試卻檢查裡面要有；改成只檢查 Windows 的 zip（檔名含 windows）。不是重跑碰運氣。
 - `tests/test_files.py::test_yeep_json_for_yeep_hub`：格式、路徑不能跑出去、版本號 regex 讀得到、兩個 Copy-Item 都有、CI 上 zip 裡真的有。
 - CLAUDE.md／AGENTS.md「打包進 zip 的只有」加 `yeep.json`。
 - 不寫即時數據（使用者只要 Tallomi、LowTempAnalysis、Magic Tool 寫）。Mac 的 .app 裡還沒放。
