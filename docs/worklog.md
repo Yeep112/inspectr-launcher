@@ -15,6 +15,8 @@
 
 ## 2026-12-14 v1.5.6 yeep.json（Yeep Hub 認得這個資料夾）｜狀態：已推 pending
 
+- 16:44 追加：推 pending 之前的檢查 `tools/prepush.py`（從 yeep-core 1.3.0 整份複製成 `tools/prepush_core.py`；launcher 同版號可以（只更新 main），那版的 tag 已經在就要改版號）：版本號要比 main 新（收過的版號不再推）、接在最新的 pending 和 main 後面。CLAUDE.md／AGENTS.md 加一條。只給 Claude 推之前用，不影響軟體本身。
+
 - 13:15 追加：收更新等雲端測試時，要等的測試都過了也再查 `actions/runs?head_sha=`：有 workflow 還在排隊（例如之後加了 AI 審查）就繼續等（`Get-QueuedWorkflows`、`Invoke-GhApi`）。測試 `queued_workflow`（Windows CI）。
 
 - **收更新兩邊互相提醒**（使用者 12:29、12:35）：`tools/receive_update.ps1` 加 `Mark-*`（格式和 yeep-core receivemark、Yeep Hub 一樣，寫 `.git/yeep-receive.json`）：
