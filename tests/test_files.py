@@ -75,3 +75,21 @@ def test_the_shared_rules_are_written_down(root):
     assert "## 好幾個對話同時更新" in claude and "claim/" in claude
     worklog = (root / "docs" / "worklog.md").read_text(encoding="utf-8")
     assert "## 進行中" in worklog.split("\n## 20", 1)[0]      # the "in progress" section stays on top
+
+
+def test_yeep_json_for_yeep_hub(root):
+    """yeep.json：Yeep Hub 認得這個資料夾（YeepHub docs/integration.md）；也要被包進 zip。"""
+    import json
+    import re
+    data = json.loads((root / "yeep.json").read_text(encoding="utf-8"))
+    assert data["yeep"] == 1 and data["id"] == "inspectr" and data["name"]
+    assert "Inspectr.exe" in data["launch"]
+    for path in data["launch"] + [data["version"]["file"]]:
+        assert not path.startswith(("/", "\\")) and ".." not in path
+    source = (root / data["version"]["file"]).read_text(encoding="utf-8")
+    assert re.search(data["version"]["regex"], source, re.M), "yeep.json 讀不到版本號"
+    workflow = (root / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    assert workflow.count('"LICENSE", "yeep.json" $dest') == 2
+    if os.environ.get("PACKAGE_ZIP"):
+        names = [n.replace("\\", "/").rsplit("/", 1)[-1] for n in zipfile.ZipFile(os.environ["PACKAGE_ZIP"]).namelist()]
+        assert "yeep.json" in names

@@ -65,7 +65,8 @@
 - `docs/使用說明.txt` 是給同事看的，保留 UTF-8 BOM（記事本才不會亂碼）。`.bat` 只能是 ASCII + CRLF，
   `收更新.bat` 只能有一行指令（收更新途中資料夾會切換分支）。
 - 改到 `收更新.bat`、`tools/receive_update.ps1` 時，`tests/test_receiver.py` 必須在 Windows（Windows PowerShell 5.1）通過。
-- 打包進 zip 的只有：`Inspectr.exe`、`inspectr_launcher.py`、`inspectr.ico`、`Inspectr_debug.bat`、`LICENSE`、`docs/使用說明.txt`。
+- 打包進 zip 的只有：`Inspectr.exe`、`inspectr_launcher.py`、`inspectr.ico`、`Inspectr_debug.bat`、`LICENSE`、`yeep.json`、`docs/使用說明.txt`。
+  `yeep.json` 讓 Yeep Hub 認得這個資料夾（「加入既有資料夾」、自動找）；內容由 YeepHub 的 `tools/make_yeep_json.py inspectr` 產生，`tests/test_files.py` 檢查格式和版本號的位置。
   `CLAUDE.md`、`AGENTS.md`、`docs/README.md` 是給開發用的，不進 zip。
 - 資料約定：這個 launcher 不讀寫 `*.mtres.json` 分析結果檔，也還沒用到 `%LOCALAPPDATA%\Yeep\identity.json`
   與 `yeep://` 網址；要用之前先和使用者確認。

@@ -51,7 +51,7 @@ jobs:
         run: |
           $dest = "dist/Inspectr"
           New-Item -ItemType Directory -Force $dest | Out-Null
-          Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE" $dest
+          Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE", "yeep.json" $dest
           Copy-Item docs/*.txt $dest     # 給同事的使用說明；docs/README.md 是開發用的，不進 zip
           Compress-Archive -Path $dest -DestinationPath Inspectr-windows.zip -Force
 
@@ -95,7 +95,7 @@ jobs:
         run: |
           $dest = "dist/Inspectr"
           New-Item -ItemType Directory -Force $dest | Out-Null
-          Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE" $dest
+          Copy-Item "Inspectr.exe", "inspectr_launcher.py", "inspectr.ico", "Inspectr_debug.bat", "LICENSE", "yeep.json" $dest
           Copy-Item docs/*.txt $dest     # 給同事的使用說明；docs/README.md 是開發用的，不進 zip
           Compress-Archive -Path $dest -DestinationPath Inspectr-windows.zip -Force
 

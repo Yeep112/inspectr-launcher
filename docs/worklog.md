@@ -13,6 +13,17 @@
 
 （目前沒有）
 
+## 2026-12-14 v1.5.6 yeep.json（Yeep Hub 認得這個資料夾）｜狀態：已推 pending
+
+- 使用者要每個 Yeep 軟體都放一份 `yeep.json`（YeepHub v0.7.0 起的格式，見 YeepHub 的 `docs/integration.md`）：
+  Yeep Hub 的「加入既有資料夾」和打開時自動找都靠它認得這是 Inspectr、怎麼打開、版本號在哪。
+- `yeep.json`（新）：用 YeepHub 的 `tools/make_yeep_json.py inspectr` 產生（id 跟 YeepHub 的 apps.json 一樣，只是「這個軟體裝在這裡」）。
+- 包進 zip：`.github/workflows/test.yml` 兩個 Package 步驟的 Copy-Item 加 `yeep.json`（release.yml 發佈的就是這個 zip）；`apply_update` 會把 zip 裡的檔案都放進安裝資料夾。
+- `tests/test_files.py::test_yeep_json_for_yeep_hub`：格式、路徑不能跑出去、版本號 regex 讀得到、兩個 Copy-Item 都有、CI 上 zip 裡真的有。
+- CLAUDE.md／AGENTS.md「打包進 zip 的只有」加 `yeep.json`。
+- 不寫即時數據（使用者只要 Tallomi、LowTempAnalysis、Magic Tool 寫）。Mac 的 .app 裡還沒放。
+- 沒推 `claim/v1.5.6`：Claude 的環境刪不了 GitHub 上的分支，推了會留一個要使用者手動刪的；同一個對話一次只做一個軟體。
+
 ## 2026-12-12 v1.5.5 整合第 1 階段：「正在啟動」小視窗、共用規則（主對話的整合任務）
 
 - 佔號：`claim/v1.5.5`（2026-12-12 11:56 UTC 開工）。推上 pending 後要刪，但 Claude 的環境刪不了 GitHub 上的分支（`git push --delete` 和 API 都被擋），請使用者在 GitHub 的 Branches 頁刪掉 `claim/v1.5.5`（`release/v1.5.1` 也還在、也可以刪）；之後的對話看到它還在、而 pending／main 已經是 v1.5.5 以上，就當作沒人佔。
