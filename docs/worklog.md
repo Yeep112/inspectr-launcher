@@ -13,6 +13,14 @@
 
 （目前沒有）
 
+## 2026-12-15 v1.5.7（Yeep Hub 對話）：用完的 claim 分支由 GitHub Actions 自動刪｜狀態：已推 pending
+
+使用者 00:10「除了 Tallomi 都加上去吧」：Claude 在雲端刪不了分支（代理擋，HTTP 403），`claim/` 分支一直留著要使用者手動刪。只加 CI，Inspectr 本身沒有改。
+
+- `.github/workflows/claim-cleanup.yml`、`.github/claim_cleanup.py`（各 Yeep repo 同一份）：每次推 pending／發佈到 main 時，從 commit 第一行找出最大的版本號，
+  `claim/<版本>` ≤ 它的刪掉，比較大的留著；只碰 `claim/x.y.z`，`claude/*`、main、pending 都不動。`tests/test_claim_cleanup.py`。
+- 兩個 launcher 這次不一樣：Inspectr 1.5.6 已經發佈，所以是 1.5.7；Notebook Launcher 1.2.3 還沒發佈，併進同一版。
+
 ## 2026-12-14 v1.5.6 追加（Yeep Hub 對話）：收更新留下最後幾行、從 Yeep Hub 收時不再問｜狀態：已推 pending
 
 使用者 22:16 貼回 Yeep Hub 的改進清單第 1、2 項。v1.5.6 還沒發佈，併進同一版。
