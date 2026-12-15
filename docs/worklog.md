@@ -13,6 +13,18 @@
 
 （目前沒有）
 
+## v1.6.0（2026-12-15，Yeep Hub 對話）— Yeep Hub 卡片的即時數據、「用 Inspectr 打開（…）」｜狀態：已推 pending
+
+使用者 10:49 貼回 Yeep Hub 對話的改進清單第 2 項（「Magpie、Inspectr、Notebook Launcher 也寫即時數據…也能用「用 X 打開」互相帶資料」）。
+同一批：yeep-core 1.7.0、Yeep Hub v0.18.0（apps.json `accepts`：Inspectr `db`）、LowTempAnalysis v2.55.0、Magic Tool v0.65.0。
+
+- `inspectr_launcher.py` 多一段「Yeep Hub：即時數據、軟體之間」：不用 yeep-core，照 Yeep Hub `docs/integration.md` 的檔案格式自己讀寫
+  （`yeep_dir`、`write_hub_status`、`yeep_announce`、`take_messages`、`find_recent`、`file_from_messages`；兩個 launcher 這一段一樣，改的時候兩邊一起改）。
+- 最近開過的檔記在這台電腦的資料夾（`recent_dbs.json`，最多 15 個、只留還在的）；Yeep Hub 卡片只放檔名和 context（db、檔名開頭像樣品編號就放 sample），不放完整路徑。
+- 收件匣只收 open，名字只在最近開過的檔裡比對（db 同名，大小寫不分），找不到就說一聲、照平常打開；不會拿訊息開任意路徑。拿走時記一筆 `_log.jsonl`（Yeep Hub「軟體間」的「已收到」）。
+- `yeep_on_start`（`main` 在 `start_splash` 之後、import plottr 之前）：這次沒指定 .db 而收件匣有 → 加 `--dbpath`；有 .db → 記下來、寫卡片。`db_from_argv` 認 `--dbpath x`、`--dbpath=x`、單獨的 .db。
+- 測試：`tests/test_yeep.py`（測試時 INSPECTR_DATA_DIR 指到暫存，沒設 Yeep 的環境變數也不碰真的 Yeep Hub）。
+
 ## 2026-12-15 v1.5.7（Yeep Hub 對話）：用完的 claim 分支由 GitHub Actions 自動刪｜狀態：已推 pending
 
 使用者 00:10「除了 Tallomi 都加上去吧」：Claude 在雲端刪不了分支（代理擋，HTTP 403），`claim/` 分支一直留著要使用者手動刪。只加 CI，Inspectr 本身沒有改。

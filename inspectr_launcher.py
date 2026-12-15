@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.5.7  (Windows + macOS)
+"""Inspectr launcher v1.6.0  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.5.7"
+VERSION = "1.6.0"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -1620,6 +1620,220 @@ def run_splash(lifetime=SPLASH_LIFETIME):
     return 0
 
 
+# ================================================================ Yeep Hub：即時數據、軟體之間（v1.6.0）
+# 格式見 Yeep112/YeepHub 的 docs/integration.md（「即時數據」「軟體之間」）。這個 launcher 不用 yeep-core，照同一個檔案格式自己讀寫：
+#   Yeep\status\inspectr.json          Yeep Hub 卡片上的「最近打開」（只有檔名，沒有完整路徑）
+#   Yeep\inbox\inspectr\*.json         別的軟體傳來的訊息（Yeep Hub「用 Inspectr 打開（…）」）
+#   Yeep\inbox\_apps\inspectr.json     認得第幾版的訊息格式（Yeep Hub 體檢比對）
+#   Yeep\inbox\_log.jsonl          拿走時記一筆，Yeep Hub「動態」→「軟體間」才看得到「已收到」
+# （Windows 在 %LOCALAPPDATA%，Mac 在 ~/Library/Application Support。）只收 open，而且訊息裡的名字只在自己最近開過的檔案裡比對，
+# 不會拿訊息去開任意路徑或執行什麼。任何錯誤都吞掉：不能讓 Inspectr 開不起來。
+YEEP_ID = "inspectr"
+YEEP_MSG_FORMAT = 1
+YEEP_EXPIRE_S = 7 * 86400
+YEEP_KINDS = ("open", "updated", "prefs", "note")
+YEEP_SAFE = re.compile(r"^[A-Za-z0-9_. -]{1,80}$")
+SAMPLE_IN_NAME = re.compile(r"^([A-Za-z]{1,3}\d{2,4})(?=[_\- .]|$)")   # 檔名開頭像樣品編號（P038_RT → P038）
+RECENT_NAME = "recent_dbs.json"
+RECENT_MAX = 15
+ACCEPTS = ("db",)                    # 和 Yeep Hub docs/apps.json 的 accepts 一樣
+
+
+def yeep_dir(kind):
+    """kind = "status" 或 "inbox"。測試（INSPECTR_DATA_DIR）而且沒設 Yeep 的環境變數時放在資料夾裡面，不碰這台電腦真的 Yeep Hub。"""
+    status_env = os.environ.get("YEEPHUB_STATUS_DIR")
+    if kind == "inbox":
+        if os.environ.get("YEEP_MSG_DIR"):
+            return os.environ["YEEP_MSG_DIR"]
+        if status_env:
+            return os.path.join(status_env, "_yeepmsg")
+    elif status_env:
+        return status_env
+    if os.environ.get("INSPECTR_DATA_DIR"):
+        return os.path.join(os.environ["INSPECTR_DATA_DIR"], "Yeep", kind)
+    if IS_MAC:
+        base = os.path.expanduser("~/Library/Application Support/Yeep")
+    else:
+        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Yeep")
+    return os.path.join(base, kind)
+
+
+def _yeep_write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def yeep_safe(value):
+    """訊息、卡片裡的名字只能有字母、數字、底線、點、減號、空白（不能有 / \\ ..）。不合就 None。"""
+    v = str(value or "").strip()
+    return v if v and YEEP_SAFE.match(v) and ".." not in v else None
+
+
+def recent_files():
+    """最近開過的檔（完整路徑，新的在前，只留還在的）。只存在這台電腦的資料夾，不進 Yeep Hub。"""
+    try:
+        with open(os.path.join(DATA_DIR, RECENT_NAME), encoding="utf-8") as f:
+            items = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [p for p in items if isinstance(p, str) and os.path.isfile(p)][:RECENT_MAX] if isinstance(items, list) else []
+
+
+def remember_file(path):
+    try:
+        path = os.path.abspath(path)
+        items = [path] + [p for p in recent_files() if os.path.normcase(p) != os.path.normcase(path)]
+        _yeep_write(os.path.join(DATA_DIR, RECENT_NAME), items[:RECENT_MAX])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def write_hub_status(path=None, now=None):
+    """Yeep Hub 卡片的即時數據：最近開的檔名＋context（db、樣品編號）。回傳寫好的路徑，沒寫回傳 None。"""
+    try:
+        now = time.time() if now is None else now
+        path = path or (recent_files() or [None])[0]
+        n = len(recent_files())
+        items = [{"label": "最近打開", "value": os.path.basename(path) if path else "—"},
+                 {"label": "最近開過", "value": f"{n} 個"}]
+        ctx, line = {}, ""
+        if path:
+            stem = os.path.splitext(os.path.basename(path))[0]
+            line = f"最近打開：{os.path.basename(path)}（{time.strftime('%m/%d %H:%M', time.localtime(now))}）"
+            if yeep_safe(stem):
+                ctx["db"] = stem
+            m = SAMPLE_IN_NAME.match(stem)
+            if m:
+                ctx["sample"] = m.group(1)
+        data = {"updated": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now)), "items": items, "line": line[:80]}
+        if ctx:
+            data["context"] = ctx
+        target = os.path.join(yeep_dir("status"), YEEP_ID + ".json")
+        _yeep_write(target, data)
+        return target
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def yeep_announce(now=None):
+    try:
+        target = os.path.join(yeep_dir("inbox"), "_apps", YEEP_ID + ".json")
+        _yeep_write(target, {"msg": YEEP_MSG_FORMAT, "version": VERSION, "t": time.time() if now is None else now})
+        return target
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def take_messages(now=None):
+    """拿走收件匣裡給這個軟體的訊息（拿了就刪，記一筆「已收到」）：[訊息…]，舊的在前；context 只留安全的名字。"""
+    now = time.time() if now is None else now
+    base = yeep_dir("inbox")
+    box = os.path.join(base, YEEP_ID)
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(box) if n.endswith(".json"))
+    except OSError:
+        return out
+    for n in names:
+        p = os.path.join(box, n)
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = json.load(f)
+            ok = isinstance(m, dict) and m.get("to") == YEEP_ID and m.get("kind") in YEEP_KINDS
+        except (OSError, ValueError):
+            ok, m = False, None
+        try:
+            os.remove(p)
+        except OSError:
+            continue                              # 刪不掉就不算拿到（下次再試，不會做兩次）
+        if not ok or now - float(m.get("t") or 0) > YEEP_EXPIRE_S:
+            continue
+        ctx = m.get("context") if isinstance(m.get("context"), dict) else {}
+        m["context"] = {k: yeep_safe(v) for k, v in ctx.items() if isinstance(k, str) and yeep_safe(v)}
+        out.append(m)
+        try:
+            os.makedirs(base, exist_ok=True)
+            with open(os.path.join(base, "_log.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"id": m.get("id"), "from": m.get("from"), "to": YEEP_ID, "kind": m["kind"], "t": now,
+                                    "event": "taken"}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+    return out
+
+
+def find_recent(ctx):
+    """訊息說的那個檔：只在最近開過的裡面找。db 一樣（大小寫不分）優先；不然檔名裡有樣品編號的、最近的那個。"""
+    files = recent_files()
+    stem = lambda p: os.path.splitext(os.path.basename(p))[0].lower()      # noqa: E731
+    want = (ctx.get("db") or "").lower()
+    if want:
+        hit = next((p for p in files if stem(p) == want), None)
+        if hit:
+            return hit
+    sample = (ctx.get("sample") or "").lower() if "sample" in ACCEPTS else ""
+    if sample:
+        return next((p for p in files if sample in stem(p)), None)
+    return None
+
+
+def file_from_messages(now=None):
+    """收件匣裡「用 Inspectr 打開（…）」→ (要開的檔, 要跟使用者說的話)。都沒有 → (None, "")。"""
+    try:
+        yeep_announce(now)
+        msgs = take_messages(now)
+    except Exception:  # noqa: BLE001
+        return None, ""
+    hit, said = None, ""
+    for m in msgs:
+        if m.get("kind") != "open" or not m["context"]:
+            continue
+        found = find_recent(m["context"])
+        who = {"yeephub": "Yeep Hub", "lowtempanalysis": "LowTempAnalysis", "magictool": "Magic Tool"}.get(
+            m.get("from"), m.get("from") or "別的軟體")
+        what = "、".join(str(v) for v in m["context"].values())
+        if found:
+            hit, said = found, f"{who}：打開 {os.path.basename(found)}"
+        else:
+            said = (f"{who} 要打開「{what}」，但 Inspectr 最近開過的檔案裡沒有（只在 Inspectr 自己開過的檔案裡找）。"
+                    "這次先照平常打開，用「開啟檔案」選一次之後就找得到了。")
+        log_text("Yeep Hub", said)
+    return hit, said
+
+
+def db_from_argv(args):
+    """這次要開的 .db（Inspectr.exe 傳 --dbpath，直接用 Python 開時可能是單獨一個 .db）；沒有回傳 None。"""
+    for i, a in enumerate(args):
+        if a == "--dbpath" and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith("--dbpath="):
+            return a.split("=", 1)[1]
+    return next((a for a in args if not a.startswith("-") and a.lower().endswith(".db")), None)
+
+
+def yeep_on_start(argv=None):
+    """啟動時（v1.6.0）：收件匣有「用 Inspectr 打開（P038_RT）」而這次沒指定 .db → 在最近開過的裡找到就加 --dbpath；
+    找不到就說一聲（照平常打開）。有 .db → 記進最近開過的、寫 Yeep Hub 卡片。回傳這次開的 .db（沒有 None）。"""
+    argv = sys.argv if argv is None else argv
+    try:
+        db = db_from_argv(argv[1:])
+        hit, said = file_from_messages()
+        if hit and not db:
+            argv += ["--dbpath", hit]
+            db = hit
+        elif said and not db:
+            stop_splash()
+            show_info(said)
+        if db and os.path.isfile(db):
+            remember_file(db)
+            write_hub_status(db)
+        return db
+    except Exception:  # noqa: BLE001 - Yeep Hub 的東西不能讓 Inspectr 開不起來
+        return None
+
+
 # ================================================================ main
 def main():
     sys.argv[0] = "plottr-inspectr"
@@ -1635,6 +1849,7 @@ def main():
             run_settings_dialog()
             return 0
         start_splash()                 # Windows: "starting" window while plottr / Qt load
+        yeep_on_start()                # Yeep Hub：「用 Inspectr 打開」、卡片上的最近打開（v1.6.0）
         from plottr.apps.inspectr import script
         use_inspectr_identity()
         install_error_hooks()

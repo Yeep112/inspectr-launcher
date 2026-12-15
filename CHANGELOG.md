@@ -3,6 +3,11 @@
 每一版改了什麼，最新的放最上面。發佈時（收更新.bat → GitHub Actions）最新一段會變成 GitHub Release 的說明，
 同事收到更新時看到的就是這段。格式：「## vX.Y.Z」標題，下面條列。
 
+## v1.6.0
+
+- Yeep Hub 的 Inspectr 卡片多「最近打開」的 .db 名稱（只有檔名）
+- Yeep Hub 可以「用 Inspectr 打開（P038_RT）」：例如在 LowTempAnalysis 的卡片「⋯」選它，Inspectr 會在你最近開過的 .db 裡找同名的打開；找不到會說一聲、照平常打開
+
 ## v1.5.7
 
 - 收更新（開發者用）：多個 Claude 對話同時改時用來佔版本號的 claim 分支，推上 pending 之後由 GitHub 自動刪掉，不用再手動刪；Inspectr 本身沒有改變
