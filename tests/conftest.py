@@ -47,3 +47,8 @@ def root():
 def pytest_sessionfinish(session, exitstatus):
     """Test data is temporary: remove the data folder once the run ends, passed or not."""
     shutil.rmtree(DATA_DIR, ignore_errors=True)
+    # pytest keeps the last runs' tmp_path folders by default; this repo's rule: temporary test data is deleted
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    basetemp = getattr(factory, "_basetemp", None) if factory is not None else None
+    if basetemp is not None:
+        shutil.rmtree(str(basetemp), ignore_errors=True)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.6.0  (Windows + macOS)
+"""Inspectr launcher v1.6.1  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
@@ -14,6 +14,7 @@ Log: %LOCALAPPDATA%\\Inspectr\\inspectr_error.log  (macOS: ~/Library/Application
 Unofficial launcher, not affiliated with plottr.
 https://github.com/Yeep112/inspectr-launcher  (MIT License)
 """
+import atexit
 import configparser
 import datetime
 import importlib
@@ -23,6 +24,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -33,7 +35,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -237,10 +239,45 @@ def versions():
     return ", ".join(parts)
 
 
+# The same error is written in full only once per run; repeats are counted (v1.6.1).
+# plottr re-logs the same failure every time a plot refreshes: 155 copies filled the measurement PC's log.
+REPEAT_NOTES = (2, 10, 100, 1000)    # one short line when a repeat reaches these counts
+_log_seen = {}                       # (kind, text) -> {"count", "first", "last", "noted"}
+_log_lock = threading.Lock()
+
+
 def log_text(kind, text):
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    key = (kind, text)
+    with _log_lock:
+        seen = _log_seen.get(key)
+        if seen is None:
+            _log_seen[key] = {"count": 1, "first": stamp, "last": stamp, "noted": 1}
+        else:
+            seen["count"] += 1
+            seen["last"] = stamp
+            if seen["count"] not in REPEAT_NOTES:
+                return LOG_PATH
+            seen["noted"] = seen["count"]
+            return write_log(f"\n===== {stamp}  同樣的錯誤第 {seen['count']} 次（{kind}；"
+                             f"完整內容見 {seen['first']} 那筆）=====\n")
     return write_log(f"\n===== {stamp}  {kind} =====\n{versions()}\n"
                      f"python : {sys.executable}\nargs   : {sys.argv[1:]}\n{text}\n")
+
+
+def log_repeat_summary():
+    """At exit: how often each repeated error happened this run (if not already written)."""
+    with _log_lock:
+        lines = [f"  {v['count']} 次  {kind}（{v['first']} ～ {v['last']}）"
+                 for (kind, _), v in _log_seen.items() if v["count"] > 1 and v["noted"] != v["count"]]
+        for v in _log_seen.values():
+            v["noted"] = v["count"]
+    if lines:
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        write_log(f"\n===== {stamp}  這次開啟重複出現的錯誤 =====\n" + "\n".join(lines) + "\n")
+
+
+atexit.register(log_repeat_summary)
 
 
 def log_exception(kind, exc_type, exc, tb):
@@ -852,6 +889,135 @@ def report_startup_error(exc):
     offer_update_after_failure()
 
 
+# ================================================================ reading a .db fails (v1.6.1)
+# "sqlite3.OperationalError: disk I/O error" on the measurement PC (2026-12-17). SQLite on a cloud /
+# synced / network drive often fails half-way (Google Drive's G: streams files on demand).
+SQLITE_PROBLEMS = ("disk i/o error", "database is locked", "unable to open database file",
+                   "database disk image is malformed")
+CLOUD_FOLDERS = (("google drive", "Google Drive"), ("googledrive", "Google Drive"), ("my drive", "Google Drive"),
+                 ("我的雲端硬碟", "Google Drive"), ("共用雲端硬碟", "Google Drive"), ("onedrive", "OneDrive"),
+                 ("synologydrive", "SynologyDrive"), ("synology drive", "SynologyDrive"), ("dropbox", "Dropbox"))
+LOCAL_COPIES = "local_copies"       # in DATA_DIR; copies older than this many days are removed
+LOCAL_COPY_DAYS = 7
+_db_offered = set()
+
+
+def sqlite_problem(exc):
+    """The SQLite message behind exc (following __cause__ / __context__), or None."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, sqlite3.Error):
+            text = str(exc)
+            if any(p in text.lower() for p in SQLITE_PROBLEMS):
+                return text
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def db_path_from_traceback(tb):
+    """The .db the failing code was reading (plottr's loadDB keeps it in self.path)."""
+    found = None
+    while tb is not None:
+        local = tb.tb_frame.f_locals
+        for value in (getattr(local.get("self"), "path", None), local.get("path"), local.get("db_path")):
+            if isinstance(value, str) and value.lower().endswith(".db"):
+                found = value
+        tb = tb.tb_next
+    return found
+
+
+def drive_kind(path):
+    """'network' or the volume label of the drive holding path (Windows only)."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import ctypes
+        root = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
+        if ctypes.windll.kernel32.GetDriveTypeW(root) == 4:               # DRIVE_REMOTE
+            return "network"
+        label = ctypes.create_unicode_buffer(261)
+        if ctypes.windll.kernel32.GetVolumeInformationW(root, label, 261, None, None, None, None, 0):
+            return label.value
+    except Exception:
+        pass
+    return None
+
+
+def db_location(path, kind_of_drive=drive_kind):
+    """Where the .db lives when that is a cloud / synced / network place ("Google Drive", "網路磁碟"…), else None."""
+    lower = os.path.abspath(path).lower().replace("\\", "/")
+    if path.startswith("\\\\") or path.startswith("//"):
+        return "網路磁碟"
+    for marker, name in CLOUD_FOLDERS:
+        if marker in lower:
+            return name
+    kind = kind_of_drive(path) or ""
+    if kind == "network":
+        return "網路磁碟"
+    for marker, name in CLOUD_FOLDERS:
+        if marker in kind.lower():
+            return name
+    return None
+
+
+def copy_db_to_local(path):
+    """Copy the .db (with its -wal / -shm) into DATA_DIR/local_copies; returns the copy's path."""
+    folder = os.path.join(DATA_DIR, LOCAL_COPIES)
+    os.makedirs(folder, exist_ok=True)
+    cutoff = time.time() - LOCAL_COPY_DAYS * 86400
+    for name in os.listdir(folder):                       # do not let old copies pile up
+        old = os.path.join(folder, name)
+        try:
+            if os.path.isfile(old) and os.path.getmtime(old) < cutoff:
+                os.remove(old)
+        except OSError:
+            pass
+    stem = os.path.splitext(os.path.basename(path))[0]
+    target = os.path.join(folder, f"{stem}_{datetime.datetime.now():%Y%m%d-%H%M%S}.db")
+    shutil.copyfile(path, target)
+    for suffix in ("-wal", "-shm"):                       # recent rows may still be in the WAL file
+        if os.path.exists(path + suffix):
+            shutil.copyfile(path + suffix, target + suffix)
+    return target
+
+
+def open_db_in_new_window(path):
+    subprocess.Popen([windowless_python(), os.path.abspath(__file__), "--dbpath", path], cwd=HERE)
+
+
+def handle_db_problem(problem, db, log_path):
+    """Explain a failing .db; offer a local copy when it sits on a cloud / synced / network drive.
+    Returns True when handled (a message was shown)."""
+    where = db_location(db) if db else None
+    head = f"Inspectr 讀資料庫時發生錯誤：\n\n{problem}\n"
+    if db:
+        head += f"\n檔案：{db}\n"
+    tail = f"\n\n完整錯誤記錄在：\n{log_path}" if log_path else ""
+    if db and where and db not in _db_offered:
+        _db_offered.add(db)
+        if ask_yes_no(head + f"\n這個檔案在 {where} 上。雲端同步或網路磁碟上的資料庫，常常讀到一半失敗"
+                             f"（檔案邊用邊下載、正在同步，或被別的電腦開著）。\n\n"
+                             f"要先複製一份到這台電腦再打開嗎？\n"
+                             f"（複製到 {os.path.join(DATA_DIR, LOCAL_COPIES)}，原本的檔案不會改動；"
+                             f"複製的是現在這一刻的內容，之後量到的新資料不會跟著更新）" + tail):
+            try:
+                copy = copy_db_to_local(db)
+            except OSError as exc:
+                log_text("local copy failed", f"{db}\n{exc!r}")
+                show_message(f"複製失敗：{exc}\n\n可以自己把 {os.path.basename(db)} 複製到本機的資料夾"
+                             f"（例如 D:\\），再用 Inspectr 打開那一份。")
+                return True
+            log_text("local copy", f"{db}\n-> {copy}")
+            open_db_in_new_window(copy)
+        return True
+    show_message(head + "\n常見原因：\n"
+                        "• 檔案在 Google Drive、SynologyDrive、OneDrive 或網路磁碟上 → 先複製到本機再打開\n"
+                        "• 檔案正被量測程式或其他電腦使用 → 稍等再開，或開一份複本\n"
+                        "• 硬碟讀取有問題 → 再開一次；常常發生就檢查硬碟" + tail)
+    return True
+
+
 def report_runtime_error(exc_type, exc, tb, where="runtime error"):
     global _popups_shown
     stop_splash()
@@ -859,6 +1025,10 @@ def report_runtime_error(exc_type, exc, tb, where="runtime error"):
     if _popups_shown >= MAX_POPUPS:
         return
     _popups_shown += 1
+    problem = sqlite_problem(exc)
+    if problem:
+        handle_db_problem(problem, db_path_from_traceback(tb) or db_from_argv(sys.argv[1:]), path)
+        return
     if isinstance(exc, ModuleNotFoundError) and exc.name:
         module = exc.name.split(".")[0]
         message = manual_install_hint(module, PIP_NAMES.get(module, module))
@@ -1850,7 +2020,11 @@ def main():
             return 0
         start_splash()                 # Windows: "starting" window while plottr / Qt load
         yeep_on_start()                # Yeep Hub：「用 Inspectr 打開」、卡片上的最近打開（v1.6.0）
-        from plottr.apps.inspectr import script
+        script = import_inspectr_script()
+        try:
+            patch_plottr_grid()
+        except Exception as exc:          # an unexpected plottr version: run without the fallback
+            log_text("plottr grid fallback not installed", repr(exc))
         use_inspectr_identity()
         install_error_hooks()
         start_update_check()
@@ -1865,6 +2039,84 @@ def main():
     finally:
         stop_splash()
     return 0
+
+
+# ================================================================ startup import (v1.6.1)
+# 2026-12-17 on the measurement PC: "cannot import name 'QtCore' from partially initialized module
+# 'pyqtgraph.Qt' (most likely due to a circular import)" although pyqtgraph was intact and the next start
+# worked. Python reports a folder it could not list for a moment (antivirus, disk) this way, so try once more.
+IMPORT_RETRY_WAIT = 1.0
+RETRY_PACKAGES = ("plottr", "pyqtgraph")
+
+
+def is_transient_import_error(exc):
+    return (isinstance(exc, ImportError) and not isinstance(exc, ModuleNotFoundError)
+            and "partially initialized module" in str(exc))
+
+
+def forget_partial_modules(packages=RETRY_PACKAGES):
+    """Drop half-imported packages so the retry imports them from scratch (Qt bindings stay)."""
+    for name in list(sys.modules):
+        if name.split(".")[0] in packages:
+            sys.modules.pop(name, None)
+
+
+def import_inspectr_script(importer=None, retries=1, wait=IMPORT_RETRY_WAIT):
+    """plottr-inspectr's entry point; a transient import failure is retried once."""
+    if importer is None:
+        def importer():
+            from plottr.apps.inspectr import script
+            return script
+    attempt = 0
+    while True:
+        try:
+            return importer()
+        except ImportError as exc:
+            if attempt >= retries or not is_transient_import_error(exc):
+                raise
+            attempt += 1
+            log_text("startup import retried", f"{type(exc).__name__}: {exc}\n"
+                     f"（暫時讀不到檔案時 Python 會這樣報錯：清掉快取，{wait:g} 秒後再試一次）")
+            forget_partial_modules()
+            importlib.invalidate_caches()
+            time.sleep(wait)
+
+
+# ================================================================ plottr: grid fallback (v1.6.1)
+# plottr 0.13: a dataset with an axis of a single point (a 2D sweep that just started, a parameter swept
+# over one value) makes "guess shape" gridding fail with "ValueError: zero-size array to reduction operation
+# maximum" (155 times in the measurement PC's log) and the plot stays empty. plottr already falls back to
+# "No grid" (and ticks it in the window) for GriddingError, so that ValueError is turned into one.
+GRID_ZERO_SIZE = "zero-size array to reduction operation"
+
+
+def patch_plottr_grid(grid_module=None):
+    """Make plottr's gridder fall back to No grid for single-point axes. Returns True when in place."""
+    if grid_module is None:
+        from plottr.node import grid as grid_module
+    dd = grid_module.dd
+    gridding_error = getattr(dd, "GriddingError", None) or getattr(grid_module, "GriddingError")
+    original = dd.datadict_to_meshgrid
+    if getattr(original, "_inspectr_grid_fallback", False):
+        return True
+    noted = []
+
+    def datadict_to_meshgrid(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        except ValueError as exc:
+            if isinstance(exc, gridding_error) or GRID_ZERO_SIZE not in str(exc):
+                raise
+            if not noted:
+                noted.append(True)
+                log_text("plottr grid → No grid", "有一個軸只有一個點，無法排成網格：這筆量測自動改用 No grid"
+                         "（plottr 視窗裡的 Grid 選項會變成 No grid，可以再手動改回）。")
+            raise gridding_error("an axis has a single point: cannot guess the grid") from exc
+
+    datadict_to_meshgrid._inspectr_grid_fallback = True
+    datadict_to_meshgrid.__wrapped__ = original
+    dd.datadict_to_meshgrid = datadict_to_meshgrid
+    return True
 
 
 def import_check(module_name):

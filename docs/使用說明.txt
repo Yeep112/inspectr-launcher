@@ -1,4 +1,4 @@
-﻿Inspectr v1.6.0 — plottr-inspectr 桌面啟動器（非官方）
+﻿Inspectr v1.6.1 — plottr-inspectr 桌面啟動器（非官方）
 =====================================================
 https://github.com/Yeep112/inspectr-launcher
 
@@ -44,6 +44,10 @@ https://github.com/Yeep112/inspectr-launcher
     · 缺 Microsoft Visual C++ 執行階段 → 打開微軟官方下載，裝好 vc_redist.x64.exe 再開一次
     · 套件（例如 matplotlib）壞掉或 conda / pip 混裝 → 一鍵重新安裝
 - 啟動失敗時也會檢查 GitHub 有沒有新版，可直接更新。
+- 打開 .db 出現「disk I/O error」或「database is locked」：
+  檔案在 Google Drive（G:）、SynologyDrive、OneDrive 或網路磁碟上時，Inspectr 會問要不要複製到這台電腦再打開
+  （複製到 %LOCALAPPDATA%\Inspectr\local_copies，原本的檔案不會改動，7 天後自動清掉）。
+- 某個軸只有一個點的量測（例如 2D 掃描剛開始）會自動改用 plottr 的「No grid」。
 - 完整錯誤：%LOCALAPPDATA%\Inspectr\inspectr_error.log
   （在檔案總管網址列貼上這個路徑即可打開）
 - 雙擊 Inspectr_debug.bat，可用黑色視窗看即時訊息。

@@ -24,7 +24,11 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
   broken package (conda or pip). A failed start also checks for a newer Inspectr.
 - `No Qt bindings could be found` (plottr installed with pip comes without Qt): offers to install
   PyQt5 (or the Qt package plottr asks for), or to reinstall it when it is installed but broken.
-- Error log: `%LOCALAPPDATA%\Inspectr\inspectr_error.log`
+- A start that fails only because a file could not be read for a moment ("partially initialized module") is retried once.
+- `disk I/O error` / `database is locked` while opening a `.db`: explains the likely cause and, for a file on Google Drive,
+  SynologyDrive, OneDrive or a network drive, offers to copy it to this computer and open the copy.
+- Datasets with a single-point axis fall back to plottr's "No grid" instead of an empty plot.
+- Error log: `%LOCALAPPDATA%\Inspectr\inspectr_error.log` (a repeated error is written once, then counted)
 - **Updates itself** from this repository's latest GitHub Release (auto / ask / off)
 - **One-click install** of missing packages (plottr, pyvisa, …) into the chosen environment
 - **Double-click `.db` files** to open them in Inspectr (optional, in Settings)
@@ -127,6 +131,7 @@ plottr-inspectr 的 Windows 桌面啟動器（**非官方**，不包含 plottr�
 - 錯誤紀錄：`%LOCALAPPDATA%\Inspectr\inspectr_error.log`；即時訊息：`Inspectr_debug.bat`。
 - 出現「DLL load failed while importing ft2font」等錯誤：會找出缺少的 DLL，
   提供 Visual C++ 執行階段下載或一鍵重新安裝壞掉的套件；啟動失敗時也會檢查新版。
+- 打開 .db 出現「disk I/O error」：會說明原因；檔案在 Google Drive、SynologyDrive、OneDrive 或網路磁碟上時，可以一鍵複製到本機再打開。
 - 移除：設定 → 應用程式 → Inspectr → 解除安裝。
 
 **Mac**

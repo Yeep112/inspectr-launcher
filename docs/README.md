@@ -77,6 +77,10 @@ python -m pytest -q -rs tests
 | 狀況 | 原因與處理 |
 |---|---|
 | `DLL load failed while importing ft2font`（或其他 DLL） | `handle_dll_load_error()` 會從 .pyd 的匯入表找出缺少的 DLL：缺 Visual C++ 執行階段就打開微軟官方下載；其他情況依序試 conda 補裝提供那個 DLL 的套件 → conda 重裝原套件 → pip 重裝（鎖定原版本）。細節記在 `inspectr_error.log` 的「DLL load diagnosis」。 |
+| 啟動時 `cannot import name … partially initialized module` | 多半是那一刻讀不到檔案（防毒、磁碟），不是真的循環 import：`import_inspectr_script()` 清掉半載入的 plottr / pyqtgraph 和 import 快取，1 秒後再試一次，再失敗才報錯。 |
+| `sqlite3.OperationalError: disk I/O error`、`database is locked` | `report_runtime_error()` → `handle_db_problem()`：從 traceback 找出 .db（plottr `loadDB` 的 `self.path`）；在 Google Drive／SynologyDrive／OneDrive／網路磁碟上就詢問複製到 `%LOCALAPPDATA%\Inspectr\local_copies`（連 -wal、-shm，7 天後刪）再開新視窗；其他情況說明常見原因。 |
+| plottr `ValueError: zero-size array to reduction operation maximum` | 某個軸只有一個點，plottr 0.13 的 guess shape 失敗、圖是空的。`patch_plottr_grid()` 把這個錯誤轉成 plottr 自己的 `GriddingError`，plottr 就改用 No grid（視窗裡的選項也會切過去）。 |
+| 錯誤紀錄被同一個錯誤塞滿 | `log_text()` 同一次開啟裡相同的錯誤只寫一次完整內容，第 2、10、100… 次寫一行，關掉時（`log_repeat_summary`）記總次數；超過 1 MB 換新檔（舊的變 `.old`）。 |
 | `No Qt bindings could be found` | plottr 用 pip 裝時不帶 Qt。`handle_missing_qt()` 照 plottr 的相依（`qt_package_for_plottr()`，沒寫就用 PyQt5）詢問安裝；已經裝了卻載入失敗就詢問 `--force-reinstall`。 |
 | 工作列或開始功能表的圖示變成空白 | 資料夾搬走後，捷徑的圖示路徑還指向舊位置。開一次新位置的 `Inspectr.exe`，`repair_links()` 會自動修正捷徑（含工作列釘選）；還是空白就登出再登入。 |
 | 搬了資料夾 | 開一次新位置的 `Inspectr.exe`：原本登記的 exe 不在了，會自動在新位置重建捷徑與「應用程式」登記。 |

@@ -13,6 +13,31 @@
 
 （目前沒有）
 
+## v1.6.1（2026-12-17，Inspectr 錯誤紀錄對話）— 量測電腦錯誤紀錄裡的四個問題｜狀態：已推 pending
+
+使用者把量測電腦（admin 帳號）的 `inspectr_error.log` 貼來（12/2～12/17），再貼回改進清單四項。
+
+- **啟動時暫時性 import 錯誤**（12/17 10:56）：`cannot import name 'QtCore' from partially initialized module 'pyqtgraph.Qt'`。
+  使用者確認 pyqtgraph 檔案完好（`Qt\QtCore\__init__.py` 0 位元組、2022 年的日期，跟 pyqtgraph 0.13.1 原始碼一樣本來就是空的）、C 槽 575 GB，
+  下一次就開得起來。Python 列資料夾一時失敗（防毒、磁碟）時，找不到子套件會被報成「circular import」。
+  `import_inspectr_script(importer=None, retries=1)`：只對 `is_transient_import_error()`（ImportError、非 ModuleNotFoundError、訊息含 partially initialized module）
+  `forget_partial_modules()`（清掉 sys.modules 裡的 plottr、pyqtgraph.*；Qt binding 不動）、`importlib.invalidate_caches()`、等 1 秒再試一次。`main()` 改用它。
+- **`disk I/O error`**（12/17 08:44，qcodes `RuntimeError: Rolling back…` from `sqlite3.OperationalError`）：`report_runtime_error()` 先看
+  `sqlite_problem()`（沿 `__cause__`/`__context__` 找 sqlite3.Error：disk I/O error、database is locked、unable to open、malformed）→
+  `handle_db_problem()`；.db 從 `db_path_from_traceback()`（frame 的 `self.path`／`path`／`db_path`）或 `--dbpath` 拿。
+  `db_location()`：路徑含 Google Drive／我的雲端硬碟／OneDrive／SynologyDrive／Dropbox、UNC、`GetDriveTypeW`=REMOTE、磁碟標籤含 Google Drive（G: 槽）。
+  在這些地方 → 詢問 `copy_db_to_local()`（DATA_DIR\local_copies\<名稱>_<時間>.db，連 -wal、-shm；7 天前的複本順手刪）再 `open_db_in_new_window()`；
+  同一個檔一次開啟只問一次；本機的檔 → 說明常見原因。
+- **錯誤紀錄合併重複**（155 筆 plottr Grid 錯誤佔了大半個檔）：`log_text()` 用 (kind, text) 記數，同一次開啟只寫一次完整內容，
+  第 2、10、100、1000 次寫一行，`atexit` 的 `log_repeat_summary()` 記總次數。原本就有 1 MB 換檔（`write_log`）。
+- **plottr Grid**：`ValueError: zero-size array to reduction operation maximum`（plottr 0.13.0 `datadict.validate` 對只有一個點的軸做 `np.max(np.diff(...))`）。
+  plottr 的 `DataGridder.process` 本來就會接 `GriddingError` → `data.expand()` 並把視窗切到 No grid；`patch_plottr_grid()` 包住 `grid.dd.datadict_to_meshgrid`，
+  只把這個 ValueError 轉成 `GriddingError`（其他 ValueError 照舊），第一次記一筆紀錄。在 import plottr 之後、`script()` 之前裝上；裝不上只記紀錄、照常開。
+- 測試：`tests/test_runtime_errors.py`（21 個，用假的 plottr 模組，不需要裝 plottr）。`tests/conftest.py` 整輪結束也刪 pytest 的 `tmp_path` 資料夾
+  （pytest 預設留最近幾輪；repo 規則：測試暫存資料用完就刪）。
+- 另外看到：量測電腦的 qcodes 是從 admin 的個人套件目錄（`AppData\Roaming\Python\Python39\site-packages`）載入，不是 conda 環境裡那套（docs/README.md 有寫這個規則）。
+- 還沒做：沒有在裝了 plottr 0.13 的真環境實際開過（雲端只測函式）；「複製到本機再打開」只在 Windows 的磁碟類型判斷有用，Mac 只看路徑名稱。
+
 ## v1.6.0（2026-12-15，Yeep Hub 對話）— Yeep Hub 卡片的即時數據、「用 Inspectr 打開（…）」｜狀態：已推 pending
 
 使用者 10:49 貼回 Yeep Hub 對話的改進清單第 2 項（「Magpie、Inspectr、Notebook Launcher 也寫即時數據…也能用「用 X 打開」互相帶資料」）。

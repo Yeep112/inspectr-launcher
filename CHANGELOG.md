@@ -3,6 +3,13 @@
 每一版改了什麼，最新的放最上面。發佈時（收更新.bat → GitHub Actions）最新一段會變成 GitHub Release 的說明，
 同事收到更新時看到的就是這段。格式：「## vX.Y.Z」標題，下面條列。
 
+## v1.6.1
+
+- 啟動時偶爾出現「cannot import name … partially initialized module」（電腦一時讀不到檔案，例如防毒軟體正在掃描）：Inspectr 會自動再試一次，不再跳出錯誤視窗
+- 打開 .db 出現「disk I/O error」「database is locked」時，錯誤視窗會說明可能的原因；檔案在 Google Drive、SynologyDrive、OneDrive 或網路磁碟上時，可以一鍵「複製到這台電腦再打開」（原本的檔案不會改動）
+- 某個軸只有一個點的量測（例如 2D 掃描剛開始），plottr 的 Grid 會自動改用「No grid」，圖可以正常畫出來
+- 錯誤紀錄裡重複的錯誤只寫一次，後面只記出現幾次，紀錄檔不會再被同一個錯誤塞滿
+
 ## v1.6.0
 
 - Yeep Hub 的 Inspectr 卡片多「最近打開」的 .db 名稱（只有檔名）
