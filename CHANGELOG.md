@@ -3,6 +3,10 @@
 每一版改了什麼，最新的放最上面。發佈時（收更新.bat → GitHub Actions）最新一段會變成 GitHub Release 的說明，
 同事收到更新時看到的就是這段。格式：「## vX.Y.Z」標題，下面條列。
 
+## v1.6.2
+
+- 功能沒有改變：只更新開發用的規則（要改的東西會涉及使用者隱私時，一定先問、沒同意就不做）
+
 ## v1.6.1
 
 - 啟動時偶爾出現「cannot import name … partially initialized module」（電腦一時讀不到檔案，例如防毒軟體正在掃描）：Inspectr 會自動再試一次，不再跳出錯誤視窗
