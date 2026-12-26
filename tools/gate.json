@@ -1,0 +1,20 @@
+{
+ "說明": "收更新時，電腦上現在這一版照這一份檢查新版（tools/yeep_core/updategate.py，tools/gate_check.py 叫它）。watch：改到一定會停下來問使用者；keep：這幾行字少了要問；look：只提一行。可以加嚴，放寬要先問使用者。",
+ "watch": [
+  "tools/gate.json",
+  "tools/gate_check.py",
+  "tools/receive_update.ps1",
+  "tools/yeep_core/updategate.py",
+  "收更新.bat"
+ ],
+ "keep": [
+  [
+   "tools/receive_update.ps1",
+   "if ($gateCode -ne 77) {"
+  ]
+ ],
+ "look": [
+  "tools/release.json",
+  ".github/workflows/*"
+ ]
+}

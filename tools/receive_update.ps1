@@ -2,8 +2,9 @@
   收更新（只有開發者用）：Claude 把測試過的新版本放在 GitHub 的 pending 分支，你雙擊「收更新.bat」就會：
     1. 下載 pending
     2. 確認 GitHub 上的雲端測試（真的 Windows + Mac）全部通過；還在跑就等，沒通過就不發佈
-    3. 把 main 移到 pending（只接受直接往前接，不會合併出新東西）
-    4. 版本號比 GitHub 上最新的 Release 新：推上版本標籤（例如 v1.5.4），
+    3. 由電腦上現在這一版檢查新版（tools\gate_check.py）：多了連網、叫別的程式，或改到收更新本身，就列給你看，按 Y 才繼續
+    4. 把 main 移到 pending（只接受直接往前接，不會合併出新東西）
+    5. 版本號比 GitHub 上最新的 Release 新：推上版本標籤（例如 v1.5.4），
        GitHub 就會打包 Windows、Mac 的 zip 發佈 Release，同事電腦上的程式會自己更新
        版本號沒變：只更新 GitHub 上的程式，同事不會收到更新
   任何一步沒過就停下來，GitHub 上什麼都不會改，你的資料夾也會回到原本的樣子。
@@ -185,6 +186,34 @@ function G {
     $out = (@($lines) -join "`n").Trim("`r", "`n")         # 只去掉前後空行，保留第一行的縮排
     if ($code -ne 0 -and -not $allow) { throw "git $($GitArgs -join ' ') 失敗（$code）：$out" }
     return @{ Code = $code; Out = $out }
+}
+
+# 檢查新版要用 Python（3.9 以上）。一個一個試，真的跑得起來才算（Windows 的 python.exe 可能只是打開商店的空殼）
+function Find-Python {
+    $cands = @()
+    $probe = 'import sys; print(sys.executable if sys.version_info >= (3, 9) else str())'
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        foreach ($n in @('py', 'python', 'python3')) {
+            foreach ($c in @(Get-Command $n -CommandType Application -ErrorAction SilentlyContinue)) { $cands += $c.Path }
+        }
+        if ($env:LOCALAPPDATA) {
+            $cands += (Join-Path $env:LOCALAPPDATA 'Python\bin\python.exe')
+            $cands += @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python3*\python.exe') -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        }
+        foreach ($base in @($env:USERPROFILE, $env:LOCALAPPDATA, $env:ProgramData)) {
+            if ($base) { foreach ($d in @('anaconda3', 'miniconda3')) { $cands += (Join-Path $base "$d\python.exe") } }
+        }
+        foreach ($p in $cands) {
+            if (-not (Test-Path -LiteralPath $p)) { continue }
+            try {
+                $out = & $p -I -X utf8 -c $probe 2>$null | Select-Object -First 1
+                if ($LASTEXITCODE -eq 0 -and "$out".Trim() -and (Test-Path -LiteralPath "$out".Trim())) { return "$out".Trim() }
+            } catch { }
+        }
+    } finally { $ErrorActionPreference = $old }
+    return $null
 }
 
 function Sha([string]$Ref) {
@@ -539,6 +568,24 @@ if (-not $Yes -and (Confirmed-In-Hub)) {
 } elseif (-not $Yes) {
     $ans = Read-Host "`n收下並發佈？（直接 Enter = 是，輸入 n = 取消）"
     if ($ans -match '^\s*(n|no)\s*$') { Finish 'cancelled' '已取消，什麼都沒有改。' 0 }
+}
+
+# 由電腦上現在這一版檢查新版（使用者 2026-12-25 的規則）：在改任何東西之前，沒有跳過的方法；-Yes、在 Yeep Hub 按過都不算看過這個。
+# 直接寫在這裡、不包成函式：這樣在資料夾雙擊時它才能在同一個視窗問你（從 Yeep Hub 在背景收會跳出視窗）。
+$gate = Join-Path $PSScriptRoot 'gate_check.py'
+$python = Find-Python
+if (-not $python) { Finish 'gate' '這台電腦找不到 Python（3.9 以上），沒辦法先檢查新版，所以不收，什麼都沒有改。裝好 Python 再按一次，或把這段告訴 Claude。' 1 }
+if (-not (Test-Path -LiteralPath $gate)) { Finish 'gate' '少了檢查新版的程式（tools\gate_check.py），所以不收，什麼都沒有改。把這段告訴 Claude。' 1 }
+Say ''
+Say '由現在這一版檢查新版…'
+$gateCode = 1
+$global:LASTEXITCODE = 1
+try {
+    & $python -I -B -X utf8 $gate $Root $startHead $pend "$($Cfg.name)" $newVer $script:GitExe
+    $gateCode = $LASTEXITCODE
+} catch { Say "檢查新版的程式跑不起來：$($_.Exception.Message)" }
+if ($gateCode -ne 77) {
+    Finish 'gate' '這一版有要你看過的地方，你沒有同意（或檢查沒有跑完），所以先不收，什麼都沒有改。想好了再收一次就好。' 1
 }
 
 $tag = "v$newVer"

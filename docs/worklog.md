@@ -13,6 +13,14 @@
 
 （目前沒有）
 
+## v1.6.4 再加一筆（2026-12-26，Yeep Hub 對話）— 收更新時由現在這一版先檢查新版｜狀態：已推 pending（和「只改規則」那一筆同一版，還沒收）
+- 使用者 2026-12-25 的規則「舊版檢查新版」，12-26 21:50 同意接上這裡（最後兩個還沒接的）。`CLAUDE.md`、`AGENTS.md` 補上那一節。
+- 新檔 `tools/gate_check.py`、`tools/gate.json`、`tools/yeep_core/`（yeep-core 1.16.0 的 updategate、vendor）。`tools/receive_update.ps1`：雲端測試過、你按過「收下」之後，改任何東西之前叫它。
+  結束碼 77 才繼續；按 N、關視窗、當掉、找不到 Python、少了檔，一律停下來、什麼都不改（結果 `gate`）。`-Yes` 和 Yeep Hub 的確認都不能代替。
+- 檢查那一行直接寫在主程式、不包成函式：PowerShell 會把函式裡的輸出收走，Python 就不知道自己有視窗可以問。
+- 只動開發用的檔，給同事的 zip 沒有變，版本號不變。**v1.6.3 的收更新還沒有這個檢查，所以收這一版時不會問，下一版才開始。**
+- 測試：`tests/test_receiver.py`、`tests/test_gate_check.py`。
+
 ## v1.6.4（2026-12-26，Yeep Hub 對話）— 隱私規則加「擁有者和使用者分開」（只改規則）｜狀態：已推 pending
 - 使用者 2026-12-26 19:13（Yeep Hub 對話）：分享出去的都是使用者介面、不能從使用者介面回溯擁有者模式，寫進所有 repo。`CLAUDE.md`（有完整規則的 `AGENTS.md` 也是）隱私那一節加「擁有者和使用者分開」；程式沒有改。
 

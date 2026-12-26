@@ -45,6 +45,9 @@ class World:
         git(tmp, "init", "-q", "-b", "main", str(seed))
         (seed / "tools").mkdir(exist_ok=True)
         shutil.copy2(root / "tools" / "receive_update.ps1", seed / "tools" / "receive_update.ps1")
+        for f in ("gate_check.py", "gate.json", "yeep_core/__init__.py", "yeep_core/updategate.py"):      # 舊版檢查新版
+            (seed / "tools" / f).parent.mkdir(exist_ok=True)
+            shutil.copy2(root / "tools" / f, seed / "tools" / f)
         write(seed / "tools" / "release.json", json.dumps({
             "repo": "Yeep112/demo", "name": "Demo", "version_file": "app.py",
             "checks": ["test-windows", "test-macos"], "assets": ["Demo-windows.zip"]}))
@@ -353,3 +356,39 @@ def test_last_lines_kept_and_hub_confirmed(world):
     assert "已經在 Yeep Hub 確認過" in res["out"]
     rec = mark(world)
     assert rec["result"] == "published" and isinstance(rec["tail"], list) and rec["tail"], rec
+
+
+# ---- 舊版檢查新版（使用者 2026-12-25；接上 2026-12-26）：在改任何東西之前；結束碼 77 以外都不收
+def _gate(world, text):
+    """這台電腦「現在這一版」的檢查程式換成 text（None＝沒有這個檔），先推成 main。"""
+    f = world.pc / "tools" / "gate_check.py"
+    f.unlink() if text is None else write(f, text)
+    git(world.pc, "commit", "-qam", "gate")
+    git(world.pc, "push", "-q", "origin", "main")
+    git(world.dev, "pull", "-q", "origin", "main")
+
+
+def test_an_ordinary_version_is_looked_at_and_not_asked_about(world):
+    world.pending("1.5.4", "可以拖曳檔案")
+    res = world.receive()
+    assert res["state"] == "tagged", res["out"]
+    assert "由現在這一版檢查新版" in res["out"] and "沒有多出會連網" in res["out"]
+
+
+@pytest.mark.parametrize("text", ["import sys\nsys.exit(1)\n", "import sys\nsys.exit(0)\n", "raise SystemError('x')\n", None])
+def test_anything_but_a_yes_changes_nothing(world, text):
+    _gate(world, text)
+    world.pending("1.5.4", "可以拖曳檔案")
+    before = git(world.pc, "rev-parse", "main")
+    for env in ({}, {"YEEP_RECEIVE_BY": "yeephub", "YEEP_RECEIVE_CONFIRMED": "1"}):        # -Yes、在 Yeep Hub 按過都不能代替
+        res = world.receive(env=env)
+        assert (res["state"], res["code"]) == ("gate", 1), res["out"]
+        assert "什麼都沒有改" in res["message"]
+    assert git(world.pc, "rev-parse", "main") == before == git(world.origin, "rev-parse", "main")
+    assert git(world.origin, "tag", "-l", "v1.5.4") == ""
+
+
+def test_the_yes_of_the_check_goes_on(world):
+    _gate(world, "import sys\nassert len(sys.argv) == 7, sys.argv\nsys.exit(77)\n")
+    world.pending("1.5.4", "可以拖曳檔案")
+    assert world.receive()["state"] == "tagged"
