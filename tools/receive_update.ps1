@@ -208,8 +208,10 @@ function Find-Python {
         foreach ($p in $cands) {
             if (-not (Test-Path -LiteralPath $p)) { continue }
             try {
-                $out = & $p -I -X utf8 -c $probe 2>$null | Select-Object -First 1
-                if ($LASTEXITCODE -eq 0 -and "$out".Trim() -and (Test-Path -LiteralPath "$out".Trim())) { return "$out".Trim() }
+                $lines = @(& $p -I -X utf8 -c $probe 2>$null)      # 不接 Select-Object -First：5.1 會提早停掉它，結束碼就不對
+                $code = $LASTEXITCODE
+                $exe = if ($lines.Count -gt 0) { "$($lines[0])".Trim() } else { '' }
+                if ($code -eq 0 -and $exe -and (Test-Path -LiteralPath $exe)) { return $exe }
             } catch { }
         }
     } finally { $ErrorActionPreference = $old }
