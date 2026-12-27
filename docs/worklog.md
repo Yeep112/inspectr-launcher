@@ -13,6 +13,9 @@
 
 （目前沒有）
 
+## v1.6.5（2026-12-27，Tallomi 對話）— 共用規則加「測試：通過的不重跑，被打斷只補跑剩下的」（只改規則）｜狀態：已推 pending
+- 使用者 2026-12-27 19:36（Tallomi 對話）：「如果之前全部通過 就不用重跑了？」「對於其他軟體也是如此 一起放入repo吧」。`CLAUDE.md`、`AGENTS.md` 加一節「測試：通過的不重跑，被打斷只補跑剩下的」（原稿在 Yeep Hub 的 `CLAUDE.md`，用它的 `tools/privacy_rule.py --write` 放）；程式沒有改。
+
 ## v1.6.4 再加一筆（2026-12-26，Yeep Hub 對話）— 收更新時由現在這一版先檢查新版｜狀態：已推 pending（和「只改規則」那一筆同一版，還沒收）
 - 使用者 2026-12-25 的規則「舊版檢查新版」，12-26 21:50 同意接上這裡（最後兩個還沒接的）。`CLAUDE.md`、`AGENTS.md` 補上那一節。
 - 新檔 `tools/gate_check.py`、`tools/gate.json`、`tools/yeep_core/`（yeep-core 1.16.0 的 updategate、vendor）。`tools/receive_update.ps1`：雲端測試過、你按過「收下」之後，改任何東西之前叫它。
