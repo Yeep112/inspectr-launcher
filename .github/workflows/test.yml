@@ -26,6 +26,7 @@ jobs:
     name: test-windows
     if: github.event_name != 'pull_request' || github.head_ref != 'pending'
     runs-on: windows-latest
+    timeout-minutes: 20                    # 停住了不要等到 GitHub 的六小時上限
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,7 +59,7 @@ jobs:
       - name: Tests
         env:
           PACKAGE_ZIP: ${{ github.workspace }}\Inspectr-windows.zip
-        run: python -m pytest -q -rs tests
+        run: python -m pytest -q -rs -o faulthandler_timeout=120 tests
 
       - uses: actions/upload-artifact@v4
         with:
@@ -70,6 +71,7 @@ jobs:
     name: test-windows-py39
     if: github.event_name != 'pull_request' || github.head_ref != 'pending'
     runs-on: windows-latest
+    timeout-minutes: 20                    # 停住了不要等到 GitHub 的六小時上限
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,12 +104,13 @@ jobs:
       - name: Tests
         env:
           PACKAGE_ZIP: ${{ github.workspace }}\Inspectr-windows.zip
-        run: python -m pytest -q -rs tests
+        run: python -m pytest -q -rs -o faulthandler_timeout=120 tests
 
   test-macos:
     name: test-macos
     if: github.event_name != 'pull_request' || github.head_ref != 'pending'
     runs-on: macos-latest
+    timeout-minutes: 20                    # 停住了不要等到 GitHub 的六小時上限
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,7 +132,7 @@ jobs:
       - name: Tests
         env:
           PACKAGE_ZIP: ${{ github.workspace }}/dist/Inspectr-macos.zip
-        run: python -m pytest -q -rs tests
+        run: python -m pytest -q -rs -o faulthandler_timeout=120 tests
 
       - uses: actions/upload-artifact@v4
         with:

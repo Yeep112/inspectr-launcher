@@ -119,3 +119,10 @@ def test_mac_yeep_json_inside_app(root, tmp_path):
     assert (app / mac["launch"][0]).is_file()
     src = (app / mac["version"]["file"]).read_text(encoding="utf-8")
     assert re.search(mac["version"]["regex"], src, re.M)
+
+
+def test_no_cloud_job_can_hang_for_hours(root):
+    """notebook-launcher v1.3.4 was never released: one Mac test hung until GitHub's own six-hour limit."""
+    for path in sorted((root / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        assert text.count("\n    runs-on:") == text.count("\n    timeout-minutes:"), path.name
