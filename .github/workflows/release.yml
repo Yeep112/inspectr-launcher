@@ -1,6 +1,7 @@
 # 發佈：收更新.bat 推上版本標籤（v1.5.4 …）時執行。
 # 在 GitHub 網頁手動發佈 Release、或從 Actions 頁手動執行（輸入標籤）也可以。
-#   1. 先跑雲端測試（test.yml）：在真的 Windows、Mac 上做出 zip 並測過
+#   1. 這個 commit 在 pending 上已經全部測過 → 直接用那一次測過的 zip（使用者 2026-12-27：通過的不重跑）；
+#      找不到那一次（超過 14 天、手動發佈舊版…）才重新跑一遍 test.yml
 #   2. 確認標籤和程式裡每一處的版本號一致
 #   3. 建立（或更新）GitHub Release，附上測過的 Inspectr-windows.zip、Inspectr-macos.zip，說明取自 CHANGELOG.md
 #      → 同事電腦上的 Inspectr 會從最新的 Release 自動更新
@@ -23,19 +24,49 @@ on:
 
 permissions:
   contents: write
+  actions: read              # 讀 pending 那一次測過的 zip
 
 concurrency:
   group: release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dry_run && github.ref_name || (github.event.release.tag_name || inputs.tag || github.ref_name) }}
+      - name: Has exactly this commit already passed every test on pending?
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |                 # 任何一步不行（GitHub 沒回答、舊的標籤沒有這支程式）→ 重新測，不會略過
+          sha=$(git rev-parse HEAD); found=
+          if [ -f tools/tested_run.py ] && gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$sha&event=push&branch=pending&per_page=50" > runs.json; then
+            for id in $(python3 tools/tested_run.py runs "$GITHUB_REPOSITORY" "$sha" runs.json); do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100" > zips.json && python3 tools/tested_run.py zips zips.json; then
+                found=$id; break
+              fi
+            done
+          fi
+          echo "已經測過的那一次：${found:-沒有，重新測}"
+          echo "run=$found" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: tested
+    if: needs.tested.outputs.run == ''
     uses: ./.github/workflows/test.yml
     with:
       ref: ${{ inputs.dry_run && github.ref_name || (github.event.release.tag_name || inputs.tag || github.ref_name) }}
 
   publish:
-    needs: test
+    needs: [tested, test]
+    # test 只有在「pending 上找得到測過的那一次」時才會略過；沒過、取消都不發佈
+    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.tested.outputs.run != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -54,6 +85,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.tested.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Release notes from CHANGELOG.md
         run: |

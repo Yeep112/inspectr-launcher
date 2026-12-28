@@ -11,7 +11,7 @@
 
 開工時在這裡寫一行：誰（哪個對話／主題）、佔了哪個版本（同時推 `claim/<版本>` 分支）、正在改哪些檔案、開始時間；推上 `pending` 後移掉。
 
-- **`claude/rules` 分支，等下一版合進來一起收**（2026-12-28，Yeep Hub 對話）：雲端工作加時間上限（`timeout-minutes`）、測試停住兩分鐘就印出停在哪一行。起因是 notebook-launcher v1.3.4 發佈時 Mac 測試停住六小時、沒有真的發佈（詳見那邊的 worklog v1.3.5）。只動 `.github/`、`tests/`，給同事的程式沒有改，所以不單獨出一版。
+- **`claude/rules` 分支，等下一版合進來一起收**（2026-12-28，Yeep Hub 對話）：雲端工作加時間上限（`timeout-minutes`）、測試停住兩分鐘就印出停在哪一行。起因是 notebook-launcher v1.3.4 發佈時 Mac 測試停住六小時、沒有真的發佈；發佈時也改成直接用 pending 上測過的那一份（`tools/tested_run.py`，notebook-launcher v1.3.5 真的發佈過，42 秒）（詳見那邊的 worklog v1.3.5）。只動 `.github/`、`tests/`，給同事的程式沒有改，所以不單獨出一版。
 
 ## v1.6.5（2026-12-27，Tallomi 對話）— 共用規則加「測試：通過的不重跑，被打斷只補跑剩下的」（只改規則）｜狀態：已推 pending
 - 使用者 2026-12-27 19:36（Tallomi 對話）：「如果之前全部通過 就不用重跑了？」「對於其他軟體也是如此 一起放入repo吧」。`CLAUDE.md`、`AGENTS.md` 加一節「測試：通過的不重跑，被打斷只補跑剩下的」（原稿在 Yeep Hub 的 `CLAUDE.md`，用它的 `tools/privacy_rule.py --write` 放）；程式沒有改。
