@@ -1,6 +1,7 @@
 """The "starting" window (Tk, in a child process). Tests that open a real window are skipped
 where Tk has no display (Linux: run with  xvfb-run -a python -m pytest -q -rs tests).
 Nothing here starts plottr / Inspectr."""
+import os
 import subprocess
 import threading
 import time
@@ -100,3 +101,61 @@ def _read_line(process, timeout):
     reader.start()
     reader.join(timeout)
     return box[0].decode().strip() if box else ""
+
+
+def test_the_settings_window_works_with_the_keyboard_only(launcher, monkeypatch):
+    """Every button, box and check box is in the Tab order (real Qt window; skipped without PyQt5)."""
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    qtwidgets = pytest.importorskip("PyQt5.QtWidgets")
+    from PyQt5 import QtCore, QtGui
+    import sys
+    import types
+    plottr = types.ModuleType("plottr")
+    plottr.QtGui, plottr.QtWidgets, plottr.QtCore = QtGui, qtwidgets, QtCore
+    monkeypatch.setitem(sys.modules, "plottr", plottr)
+    monkeypatch.setattr(launcher, "package_status", lambda: [("plottr", True, "1.0"), ("pyvisa", False, "")])
+    seen = {}
+
+    def walk(dialog):
+        dialog.show()
+        want = {w for w in dialog.findChildren(qtwidgets.QWidget)
+                if isinstance(w, (qtwidgets.QPushButton, qtwidgets.QComboBox, qtwidgets.QCheckBox)) and w.isEnabled() and w.isVisible()}
+        reached, w = set(), dialog.nextInFocusChain()
+        while w is not dialog:
+            if w.focusPolicy() & QtCore.Qt.TabFocus:
+                reached.add(w)
+            w = w.nextInFocusChain()
+        seen["missed"] = [getattr(w, "text", lambda: "box")() for w in want - reached]
+        seen["count"] = len(want)
+        dialog.close()
+        return 0
+    monkeypatch.setattr(qtwidgets.QDialog, "exec", walk, raising=False)
+    monkeypatch.setattr(qtwidgets.QDialog, "exec_", walk, raising=False)
+    launcher.run_settings_dialog()
+    assert seen["missed"] == [] and seen["count"] >= 5, seen
+
+
+# ---------------------------------------------------------------- before giving it to other people
+def _contrast(a, b):
+    def lum(color):
+        parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        parts = [p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    high, low = sorted((lum(a), lum(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_small_print_is_readable(launcher):
+    for background in ("#ffffff", "#f0f0f0", "#ececec", "#d9d9d9"):        # Windows, macOS, Linux windows
+        assert _contrast(launcher.SMALL_TEXT, background) >= 4.5, background
+
+
+def test_the_privacy_page_names_every_site_the_launcher_contacts(launcher):
+    import pathlib
+    import re
+    root = pathlib.Path(launcher.__file__).resolve().parent
+    page = (root / "docs" / "隱私.md").read_text(encoding="utf-8")
+    source = pathlib.Path(launcher.__file__).read_text(encoding="utf-8")
+    for host in set(re.findall(r"https?://([A-Za-z0-9.-]+\.[a-z]{2,})", source)):
+        assert host in page, f"{host} is not in docs/隱私.md"
+    assert os.path.basename(launcher.DATA_DIR) and "怎麼全部刪掉" in page

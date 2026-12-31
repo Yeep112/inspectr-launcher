@@ -37,7 +37,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install the C compiler (zig) and pytest
-        run: python -m pip install ziglang pytest
+        run: python -m pip install ziglang pytest PyQt5
 
       - name: Build Inspectr.exe
         working-directory: src

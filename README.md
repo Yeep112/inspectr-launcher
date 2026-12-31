@@ -34,6 +34,8 @@ double-click to open, its own icon in the Start menu and taskbar, drag & drop `.
 - **Double-click `.db` files** to open them in Inspectr (optional, in Settings)
 - Settings window: environment, packages, updates, file association
 
+**Privacy:** no account, no statistics; it only contacts GitHub (updates) and the package index when you agree to install something. What is stored, and how to delete everything: [docs/隱私.md](docs/隱私.md) (Traditional Chinese).
+
 ## Requirements
 
 - Windows 10 / 11 (64-bit), or macOS 10.13 or newer (Intel or Apple silicon)
@@ -132,7 +134,8 @@ plottr-inspectr 的 Windows 桌面啟動器（**非官方**，不包含 plottr�
 - 出現「DLL load failed while importing ft2font」等錯誤：會找出缺少的 DLL，
   提供 Visual C++ 執行階段下載或一鍵重新安裝壞掉的套件；啟動失敗時也會檢查新版。
 - 打開 .db 出現「disk I/O error」：會說明原因；檔案在 Google Drive、SynologyDrive、OneDrive 或網路磁碟上時，可以一鍵複製到本機再打開。
-- 移除：設定 → 應用程式 → Inspectr → 解除安裝。
+- 移除：設定 → 應用程式 → Inspectr → 解除安裝，再刪掉 `%LOCALAPPDATA%\Inspectr`（紀錄、資料庫的副本在裡面）。
+- 會連到哪裡、怎麼全部刪掉：[誰看得到你的資料](docs/隱私.md)。
 
 **Mac**
 - 下載 `Inspectr-macos.zip`，解壓縮後把 Inspectr.app 拖到「應用程式」。第一次打開：右鍵 →「打開」（macOS 15 以上到「系統設定 → 隱私權與安全性」按「強制打開」）。

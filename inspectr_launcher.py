@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Inspectr launcher v1.6.5  (Windows + macOS)
+"""Inspectr launcher v1.7.0  (Windows + macOS)
 
 Started by Inspectr.exe (Windows, pythonw.exe) or by Inspectr.app (macOS).
 Runs plottr-inspectr and:
@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = "1.6.5"
+VERSION = "1.7.0"
 REPO = "Yeep112/inspectr-launcher"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -1679,6 +1679,7 @@ def add_inspectr_menu(window):
 # shows (stop_splash()), on a startup error, or when this process ends (its stdin closes).
 SPLASH_ARG = "--inspectr-splash"
 SPLASH_TEXT = "正在啟動 Inspectr…"
+SMALL_TEXT = "#505050"           # grey small print; at least 4.5:1 on a window background (tests/test_gui.py)
 SPLASH_DELAY = 0.5                  # seconds before the window appears
 SPLASH_LIFETIME = 120
 _splash = None
@@ -1763,7 +1764,7 @@ def run_splash(lifetime=SPLASH_LIFETIME):
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text=SPLASH_TEXT, font=("Segoe UI", 11)).pack(anchor="w")
     ttk.Label(frame, text="第一次開啟可能要等十幾秒，Inspectr 視窗出現時這個會自己關掉。",
-              foreground="#666666").pack(anchor="w", pady=(4, 10))
+              foreground=SMALL_TEXT).pack(anchor="w", pady=(4, 10))
     bar = ttk.Progressbar(frame, mode="indeterminate", length=300)
     bar.pack(fill="x")
     bar.start(15)

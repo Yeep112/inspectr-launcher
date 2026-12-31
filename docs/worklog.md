@@ -9,11 +9,16 @@
 
 ## 進行中
 
-- **`claude/rules` 分支，等下一版合進來一起收**（2026-12-29，Yeep Hub 對話；使用者 20:03 同意）：`.github/claim_cleanup.py` 多清 `claude/*`（內容全部在 main、14 天沒動、不是 `claude/rules` 才刪；有沒發佈過的就留著）。和 yeep-core 1.18.0 同一份，只動 `.github/`，程式沒有改。
-
 開工時在這裡寫一行：誰（哪個對話／主題）、佔了哪個版本（同時推 `claim/<版本>` 分支）、正在改哪些檔案、開始時間；推上 `pending` 後移掉。
 
-- **`claude/rules` 分支，等下一版合進來一起收**（2026-12-28，Yeep Hub 對話）：雲端工作加時間上限（`timeout-minutes`）、測試停住兩分鐘就印出停在哪一行。起因是 notebook-launcher v1.3.4 發佈時 Mac 測試停住六小時、沒有真的發佈；發佈時也改成直接用 pending 上測過的那一份（`tools/tested_run.py`，notebook-launcher v1.3.5 真的發佈過，42 秒）（詳見那邊的 worklog v1.3.5）。只動 `.github/`、`tests/`，給同事的程式沒有改，所以不單獨出一版。
+## v1.7.0（2026-12-31，Yeep Hub 對話）— 給別人用之前的 20 件事，剩下的三件補完｜狀態：已推 pending
+
+使用者 2026-12-31 13:44「好 把沒有完成的都做完」。
+- `docs/隱私.md`、README（中英文）；`SMALL_TEXT`；`tests/test_gui.py` 四個新測試（對比、網站、鍵盤）；雲端 Windows 多裝 PyQt5，開真的設定視窗。
+- 寫的時候看到：解除安裝只拿掉捷徑、設定、關聯，`%LOCALAPPDATA%\Inspectr` 的紀錄和 `.db` 副本會留著。沒有改行為（不替使用者刪），寫在說明裡。
+- `claude/rules` 上等著的一起合進來：
+  - **`claude/rules` 分支，等下一版合進來一起收**（2026-12-29，Yeep Hub 對話；使用者 20:03 同意）：`.github/claim_cleanup.py` 多清 `claude/*`（內容全部在 main、14 天沒動、不是 `claude/rules` 才刪；有沒發佈過的就留著）。和 yeep-core 1.18.0 同一份，只動 `.github/`，程式沒有改。
+  - **`claude/rules` 分支，等下一版合進來一起收**（2026-12-28，Yeep Hub 對話）：雲端工作加時間上限（`timeout-minutes`）、測試停住兩分鐘就印出停在哪一行。起因是 notebook-launcher v1.3.4 發佈時 Mac 測試停住六小時、沒有真的發佈；發佈時也改成直接用 pending 上測過的那一份（`tools/tested_run.py`，notebook-launcher v1.3.5 真的發佈過，42 秒）（詳見那邊的 worklog v1.3.5）。只動 `.github/`、`tests/`，給同事的程式沒有改，所以不單獨出一版。
 
 ## v1.6.5（2026-12-27，Tallomi 對話）— 共用規則加「測試：通過的不重跑，被打斷只補跑剩下的」（只改規則）｜狀態：已推 pending
 - 使用者 2026-12-27 19:36（Tallomi 對話）：「如果之前全部通過 就不用重跑了？」「對於其他軟體也是如此 一起放入repo吧」。`CLAUDE.md`、`AGENTS.md` 加一節「測試：通過的不重跑，被打斷只補跑剩下的」（原稿在 Yeep Hub 的 `CLAUDE.md`，用它的 `tools/privacy_rule.py --write` 放）；程式沒有改。
